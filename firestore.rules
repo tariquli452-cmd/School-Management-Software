@@ -1,0 +1,264 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Reusable Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'tariquli452@gmail.com';
+    }
+
+    function isAllowedTableName(name) {
+      return name is string && name in [
+        'school_settings',
+        'students',
+        'teachers',
+        'class_sections',
+        'subjects',
+        'marks',
+        'fees',
+        'payment_requests',
+        'routines',
+        'exam_schedules',
+        'attendance',
+        'teacher_attendance',
+        'homework',
+        'leave_requests',
+        'accounts_ledger',
+        'teacher_payroll',
+        'notices'
+      ];
+    }
+
+    // ---- Validation Blueprints (Static only; no resource/diff calls) ----
+    function isValidSchoolMeta(data, userId, schoolId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'schoolId',
+          'schoolName',
+          'academicSession',
+          'lastBackupId',
+          'backupCount',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'schoolId',
+          'schoolName',
+          'academicSession',
+          'lastBackupId',
+          'backupCount',
+          'updatedAt'
+        ])
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.schoolId == schoolId
+        && isValidId(data.schoolId)
+        && data.schoolId.size() <= 40
+        && data.schoolName is string && data.schoolName.size() <= 160
+        && data.academicSession is string && data.academicSession.size() <= 40
+        && isValidId(data.lastBackupId)
+        && data.backupCount is int && data.backupCount >= 0 && data.backupCount <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBackupSnapshot(data, userId, schoolId, backupId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'schoolId',
+          'backupId',
+          'label',
+          'schoolName',
+          'status',
+          'totalRecords',
+          'totalChunks',
+          'tableCounts',
+          'schemaVersion',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'schoolId',
+          'backupId',
+          'label',
+          'schoolName',
+          'status',
+          'totalRecords',
+          'totalChunks',
+          'tableCounts',
+          'schemaVersion',
+          'createdAt'
+        ])
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.schoolId == schoolId
+        && isValidId(data.schoolId)
+        && data.schoolId.size() <= 40
+        && data.backupId == backupId
+        && isValidId(data.backupId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.schoolName is string && data.schoolName.size() <= 160
+        && data.status is string && data.status in ['completed', 'archived']
+        && data.totalRecords is int && data.totalRecords >= 0 && data.totalRecords <= 1000000
+        && data.totalChunks is int && data.totalChunks >= 0 && data.totalChunks <= 2000
+        && data.tableCounts is map && data.tableCounts.size() <= 25
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBackupChunk(data, userId, schoolId, backupId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'schoolId',
+          'backupId',
+          'tableName',
+          'chunkIndex',
+          'totalChunks',
+          'rowCount',
+          'rows',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'schoolId',
+          'backupId',
+          'tableName',
+          'chunkIndex',
+          'totalChunks',
+          'rowCount',
+          'rows',
+          'createdAt'
+        ])
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.schoolId == schoolId
+        && isValidId(data.schoolId)
+        && data.schoolId.size() <= 40
+        && data.backupId == backupId
+        && isValidId(data.backupId)
+        && isAllowedTableName(data.tableName)
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 2000
+        && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 2000
+        && data.rowCount is int && data.rowCount >= 0 && data.rowCount <= 200
+        && data.rows is list
+        && data.rows.size() <= 200
+        && data.rows.size() == data.rowCount
+        && (data.rows.size() == 0 || data.rows[0] is map)
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Per-Owner School Sync Metadata ----
+    match /users/{userId}/schools/{schoolId} {
+      allow get: if isValidId(userId) && isValidId(schoolId) && (isOwner(userId) || isBootstrappedAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isValidId(userId)
+        && isValidId(schoolId)
+        && isOwner(userId)
+        && isValidSchoolMeta(incoming(), userId, schoolId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isValidId(schoolId)
+        && isOwner(userId)
+        && isValidSchoolMeta(incoming(), userId, schoolId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().schoolId == existing().schoolId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'schoolName',
+          'academicSession',
+          'lastBackupId',
+          'backupCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isValidId(schoolId) && (isOwner(userId) || isBootstrappedAdmin());
+
+      // ---- Point-in-Time Backup Snapshot Headers ----
+      match /backups/{backupId} {
+        allow get: if isValidId(userId) && isValidId(schoolId) && isValidId(backupId)
+          && (isOwner(userId) || isBootstrappedAdmin());
+        allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+
+        allow create: if isValidId(userId)
+          && isValidId(schoolId)
+          && isValidId(backupId)
+          && isOwner(userId)
+          && isValidBackupSnapshot(incoming(), userId, schoolId, backupId)
+          && incoming().status == 'completed'
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/schools/$(schoolId));
+
+        allow update: if isValidId(userId)
+          && isValidId(schoolId)
+          && isValidId(backupId)
+          && isValidBackupSnapshot(incoming(), userId, schoolId, backupId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().schoolId == existing().schoolId
+          && incoming().backupId == existing().backupId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isBootstrappedAdmin()
+            || (
+              isOwner(userId)
+              && existing().status == 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'status'])
+            )
+          );
+
+        allow delete: if isValidId(userId) && isValidId(schoolId) && isValidId(backupId)
+          && (isOwner(userId) || isBootstrappedAdmin());
+
+        // ---- Chunked Table Rows (No Base64 Images) ----
+        match /chunks/{chunkId} {
+          allow get: if isValidId(userId) && isValidId(schoolId) && isValidId(backupId) && isValidId(chunkId)
+            && (isOwner(userId) || isBootstrappedAdmin());
+          allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isBootstrappedAdmin());
+
+          allow create: if isValidId(userId)
+            && isValidId(schoolId)
+            && isValidId(backupId)
+            && isValidId(chunkId)
+            && isOwner(userId)
+            && isValidBackupChunk(incoming(), userId, schoolId, backupId)
+            && incoming().createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/schools/$(schoolId)/backups/$(backupId));
+
+          allow update: if false;
+
+          allow delete: if isValidId(userId) && isValidId(schoolId) && isValidId(backupId) && isValidId(chunkId)
+            && (isOwner(userId) || isBootstrappedAdmin());
+        }
+      }
+    }
+  }
+}

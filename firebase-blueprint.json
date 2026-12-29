@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "CloudSchoolMeta": {
+      "title": "Cloud School Metadata",
+      "description": "Metadata document for a school synchronized to Cloud Firestore under a verified owner UID.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolId": {
+          "type": "string",
+          "description": "Unique tenant school code (e.g. SCH-001).",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolName": {
+          "type": "string",
+          "description": "Display name of the school.",
+          "maxLength": 160
+        },
+        "academicSession": {
+          "type": "string",
+          "description": "Current academic session label.",
+          "maxLength": 40
+        },
+        "lastBackupId": {
+          "type": "string",
+          "description": "Most recent snapshot backup document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "backupCount": {
+          "type": "integer",
+          "description": "Total snapshots recorded for this school."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last sync."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "schoolId",
+        "schoolName",
+        "academicSession",
+        "lastBackupId",
+        "backupCount",
+        "updatedAt"
+      ]
+    },
+    "CloudBackupSnapshot": {
+      "title": "Cloud Backup Snapshot",
+      "description": "Immutable snapshot header describing a full point-in-time cloud backup of a school database (excluding binary/base64 images).",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the snapshot creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolId": {
+          "type": "string",
+          "description": "Tenant school ID.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "backupId": {
+          "type": "string",
+          "description": "Unique backup snapshot ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable snapshot label.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "description": "School name captured at backup time.",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "archived"],
+          "description": "Snapshot lifecycle state."
+        },
+        "totalRecords": {
+          "type": "integer",
+          "description": "Total row count across all backed-up tables."
+        },
+        "totalChunks": {
+          "type": "integer",
+          "description": "Number of chunk documents stored under this snapshot."
+        },
+        "tableCounts": {
+          "type": "object",
+          "description": "Native map of table names to exported row counts."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Snapshot format version."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was created."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "schoolId",
+        "backupId",
+        "label",
+        "schoolName",
+        "status",
+        "totalRecords",
+        "totalChunks",
+        "tableCounts",
+        "schemaVersion",
+        "createdAt"
+      ]
+    },
+    "CloudBackupChunk": {
+      "title": "Cloud Backup Table Chunk",
+      "description": "Chunked array of native Firestore maps for one database table inside a backup snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schoolId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "backupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tableName": {
+          "type": "string",
+          "enum": [
+            "school_settings",
+            "students",
+            "teachers",
+            "class_sections",
+            "subjects",
+            "marks",
+            "fees",
+            "payment_requests",
+            "routines",
+            "exam_schedules",
+            "attendance",
+            "teacher_attendance",
+            "homework",
+            "leave_requests",
+            "accounts_ledger",
+            "teacher_payroll",
+            "notices"
+          ]
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "totalChunks": {
+          "type": "integer"
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "description": "Bounded list of native record maps (max 200 per chunk, no base64 images)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "schoolId",
+        "backupId",
+        "tableName",
+        "chunkIndex",
+        "totalChunks",
+        "rowCount",
+        "rows",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/CloudSchoolMeta" },
+      "description": "Per-owner school sync metadata."
+    },
+    "/users/{userId}/schools/{schoolId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/CloudBackupSnapshot" },
+      "description": "Point-in-time cloud backup snapshot headers for a school."
+    },
+    "/users/{userId}/schools/{schoolId}/backups/{backupId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CloudBackupChunk" },
+      "description": "Chunked native table records belonging to a cloud backup snapshot."
+    }
+  }
+}

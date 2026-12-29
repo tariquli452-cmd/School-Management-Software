@@ -1,0 +1,8 @@
+{
+  "name": "School Management Software",
+  "description": "Complete academic ERP for school administration, student admission, teacher recruitment, fee receipts, marksheets, and QR student ID cards.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
