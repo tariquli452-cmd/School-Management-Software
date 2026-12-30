@@ -90,7 +90,6 @@ export default function AdmissionModule({
   const [excelStats, setExcelStats] = useState<MasterExcelStats | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
-  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const isOnlineOpen = settings.online_admission_enabled !== 0;
 
   const handleToggleOnlineAdmission = async () => {
@@ -750,21 +749,15 @@ export default function AdmissionModule({
                               {t(lang, 'এডমিশন ফি:', 'Admission Fee:')} ₹{Number(app.payment_amount || 0).toLocaleString('en-IN')}
                             </span>
                             <span>· {app.payment_mode || 'UPI / QR'}</span>
+                            {app.payment_month && (
+                              <span className="font-semibold text-emerald-900">· {t(lang, 'মাস:', 'Month:')} {app.payment_month}</span>
+                            )}
                             {app.transaction_ref && (
-                              <span className="font-mono font-semibold">UTR: {app.transaction_ref}</span>
+                              <span className="font-mono font-semibold">{t(lang, 'রিসিট নং:', 'Receipt:')} {app.transaction_ref}</span>
                             )}
                             <span className="uppercase font-bold text-[10px] px-1.5 py-0.5 rounded bg-white border border-emerald-300 text-emerald-800">
                               {app.payment_status || 'submitted'}
                             </span>
-                            {app.payment_proof_url && (
-                              <button
-                                type="button"
-                                onClick={() => setProofPreviewUrl(app.payment_proof_url || null)}
-                                className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-semibold hover:bg-emerald-800 cursor-pointer"
-                              >
-                                {t(lang, 'রসিদ দেখুন', 'View Proof')}
-                              </button>
-                            )}
                           </div>
                         )}
                       </div>
@@ -1377,38 +1370,6 @@ export default function AdmissionModule({
           </div>
         </div>
       </div>
-      )}
-
-      {proofPreviewUrl && (
-        <div
-          className="no-print fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4"
-          onClick={() => setProofPreviewUrl(null)}
-        >
-          <div
-            className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-4 space-y-3 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-950">
-                {t(lang, 'এডমিশন ফি পেমেন্ট স্ক্রিনশট', 'Admission Fee Payment Proof')}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setProofPreviewUrl(null)}
-                className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
-              >
-                {t(lang, 'বন্ধ করুন', 'Close')}
-              </button>
-            </div>
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 flex items-center justify-center max-h-[70vh] overflow-auto">
-              <img
-                src={proofPreviewUrl}
-                alt="Payment Proof"
-                className="max-w-full max-h-[64vh] object-contain rounded-lg"
-              />
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

@@ -84,10 +84,11 @@ export default function FeeModule({
   // Student self-payment form states
   const [stuPayMonth, setStuPayMonth] = useState<string>(FEE_MONTHS[new Date().getMonth()] || 'January');
   const [stuPayAmount, setStuPayAmount] = useState<string>('');
-  const [stuTxRef, setStuTxRef] = useState('');
   const [stuPayNote, setStuPayNote] = useState('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [processingReqId, setProcessingReqId] = useState<number | null>(null);
+  const [activeRequestReceipt, setActiveRequestReceipt] = useState<PaymentRequest | null>(null);
+  const stuReceiptRef = useRef<HTMLDivElement>(null);
 
   const [activeReceipt, setActiveReceipt] = useState<FeeReceipt | null>(null);
   const [saving, setSaving] = useState(false);
@@ -271,39 +272,27 @@ export default function FeeModule({
       setMessage({ type: 'error', text: t(lang, 'সঠিক টাকার পরিমাণ দিন।', 'Enter a valid fee amount.') });
       return;
     }
-    if (stuTxRef.trim().length < 4) {
-      setMessage({
-        type: 'error',
-        text: t(
-          lang,
-          'পেমেন্ট করার পর সঠিক Transaction ID / UTR নম্বর লিখুন।',
-          'Please enter a valid Transaction ID / UTR reference.'
-        ),
-      });
-      return;
-    }
     setSubmittingRequest(true);
     setMessage(null);
     try {
-      await apiFetch<PaymentRequest>('/api/payment-requests', {
+      const created = await apiFetch<PaymentRequest>('/api/payment-requests', {
         method: 'POST',
         body: JSON.stringify({
           student_id: selectedStudent.id,
           fee_month: stuPayMonth,
           amount: amt,
-          transaction_ref: stuTxRef.trim(),
           payer_note: stuPayNote.trim(),
         }),
       });
-      setStuTxRef('');
       setStuPayNote('');
+      setActiveRequestReceipt(created);
       await loadPaymentRequests();
       setMessage({
         type: 'success',
         text: t(
           lang,
-          'আপনার QR পেমেন্ট তথ্য জমা হয়েছে! স্কুল অফিস যাচাই (Verify) করার সাথে সাথে রিসিপ্ট পেয়ে যাবেন।',
-          'Payment confirmation submitted! Your official receipt will be issued once verified by the office.'
+          'পেমেন্ট রিসিট তৈরি হয়েছে! আপনি এখনই রিসিটটি প্রিন্ট করতে পারবেন।',
+          'Payment receipt generated! You can print it right away.'
         ),
       });
     } catch (err) {
@@ -553,12 +542,19 @@ export default function FeeModule({
                 </div>
               </div>
 
-              {/* UTR Confirmation Form + Student History */}
+              {/* Payment Month Form (NO UTR Required) + Student History */}
               <div className="lg:col-span-7 space-y-5">
                 <form onSubmit={handleStudentSubmitQrPayment} className="space-y-3.5 bg-slate-50/70 border border-slate-200 rounded-xl p-4">
                   <h4 className="text-xs font-bold text-slate-900">
-                    {t(lang, 'পেমেন্ট করার পর এখানে তথ্য জমা দিন', 'Submit Payment Reference After Scanning')}
+                    {t(lang, 'পেমেন্ট করে সাথে সাথে রিসিট তৈরি করুন', 'Confirm Payment & Generate Receipt')}
                   </h4>
+                  <p className="text-[11px] text-slate-500">
+                    {t(
+                      lang,
+                      'UTR বা ট্রানজেকশন আইডি লাগবে না। মাস ও পরিমাণ নির্বাচন করলেই প্রিন্টযোগ্য রিসিট তৈরি হবে।',
+                      'No UTR or screenshot required. Select the fee month and amount to generate your printable receipt.'
+                    )}
+                  </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -590,43 +586,28 @@ export default function FeeModule({
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        {t(lang, 'Transaction ID / UTR নম্বর *', 'Transaction ID / UTR Ref *')}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={stuTxRef}
-                        onChange={(e) => setStuTxRef(e.target.value)}
-                        placeholder={t(lang, 'যেমন: 412398765432', 'e.g. 412398765432')}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        {t(lang, 'অতিরিক্ত নোট (ঐচ্ছিক)', 'Note (Optional)')}
-                      </label>
-                      <input
-                        type="text"
-                        value={stuPayNote}
-                        onChange={(e) => setStuPayNote(e.target.value)}
-                        placeholder={t(lang, 'প্রেরকের নাম / বিবরণ', 'Payer name or remark')}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {t(lang, 'অতিরিক্ত নোট (ঐচ্ছিক)', 'Note (Optional)')}
+                    </label>
+                    <input
+                      type="text"
+                      value={stuPayNote}
+                      onChange={(e) => setStuPayNote(e.target.value)}
+                      placeholder={t(lang, 'প্রেরকের নাম / বিবরণ', 'Payer name or remark')}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    />
                   </div>
                   <button
                     type="submit"
                     disabled={submittingRequest}
-                    className="w-full py-2.5 px-4 bg-[#0D3440] text-white text-xs font-semibold rounded-lg hover:bg-[#092730] disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="w-full py-2.5 px-4 bg-[#0D3440] text-white text-xs font-semibold rounded-lg hover:bg-[#092730] disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <CheckCircle2 className="w-4 h-4" />
+                    <Receipt className="w-4 h-4" />
                     <span>
                       {submittingRequest
-                        ? t(lang, 'জমা হচ্ছে...', 'Submitting...')
-                        : t(lang, 'পেমেন্ট কনফার্মেশন জমা দিন', 'Submit Payment Confirmation')}
+                        ? t(lang, 'রিসিট তৈরি হচ্ছে...', 'Generating Receipt...')
+                        : t(lang, 'পেমেন্ট সম্পন্ন — রিসিট তৈরি করুন', 'Generate Payment Receipt')}
                     </span>
                   </button>
                 </form>
@@ -644,25 +625,34 @@ export default function FeeModule({
                               {pr.fee_month} · <span className="font-mono">₹{pr.amount.toLocaleString('en-IN')}</span>
                             </p>
                             <p className="text-[11px] font-mono text-slate-500">
-                              UTR: {pr.transaction_ref}
-                              {pr.receipt_no ? ` · Receipt: ${pr.receipt_no}` : ''}
+                              {t(lang, 'রিসিট:', 'Receipt:')} {pr.receipt_no || pr.transaction_ref}
                             </p>
                           </div>
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                              pr.status === 'approved'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                pr.status === 'approved'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : pr.status === 'rejected'
+                                  ? 'bg-red-50 text-red-700 border border-red-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {pr.status === 'approved'
+                                ? t(lang, 'অনুমোদিত', 'Verified')
                                 : pr.status === 'rejected'
-                                ? 'bg-red-50 text-red-700 border border-red-200'
-                                : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            }`}
-                          >
-                            {pr.status === 'approved'
-                              ? t(lang, 'অনুমোদিত', 'Verified')
-                              : pr.status === 'rejected'
-                              ? t(lang, 'বাতিল', 'Rejected')
-                              : t(lang, 'যাচাই বাকি', 'Pending')}
-                          </span>
+                                ? t(lang, 'বাতিল', 'Rejected')
+                                : t(lang, 'যাচাই বাকি', 'Pending')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveRequestReceipt(pr)}
+                              className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>{t(lang, 'রিসিট', 'Receipt')}</span>
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -705,7 +695,7 @@ export default function FeeModule({
                 <tr className="border-b border-slate-100 text-slate-600 bg-slate-50/40">
                   <th className="py-2.5 px-4 font-semibold">{t(lang, 'শিক্ষার্থী', 'Student')}</th>
                   <th className="py-2.5 px-4 font-semibold">{t(lang, 'মাস', 'Month')}</th>
-                  <th className="py-2.5 px-4 font-semibold">{t(lang, 'UTR / Ref নং', 'UTR / Tx Ref')}</th>
+                  <th className="py-2.5 px-4 font-semibold">{t(lang, 'রিসিট নং', 'Receipt No')}</th>
                   <th className="py-2.5 px-4 font-semibold text-right">{t(lang, 'পরিমাণ', 'Amount')}</th>
                   <th className="py-2.5 px-4 font-semibold text-center">{t(lang, 'স্ট্যাটাস', 'Status')}</th>
                   <th className="py-2.5 px-4 font-semibold text-right">{t(lang, 'অ্যাকশন', 'Action')}</th>
@@ -722,7 +712,7 @@ export default function FeeModule({
                     </td>
                     <td className="py-2.5 px-4 text-slate-700">{pr.fee_month}</td>
                     <td className="py-2.5 px-4 font-mono text-slate-800">
-                      <div>{pr.transaction_ref}</div>
+                      <div>{pr.receipt_no || pr.transaction_ref}</div>
                       {pr.payer_note && <div className="text-[10px] text-slate-500 font-sans">{pr.payer_note}</div>}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono font-bold tabular-nums text-slate-950">
@@ -1487,6 +1477,129 @@ export default function FeeModule({
             lang={lang}
             refreshKey={receipts.length}
           />
+        </div>
+      )}
+
+      {/* Printable Student / Guardian Payment Receipt Modal */}
+      {activeRequestReceipt && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4"
+          onClick={() => setActiveRequestReceipt(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 w-full max-w-lg max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="no-print px-5 py-3.5 bg-[#0D3440] text-white flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Receipt className="w-4 h-4" />
+                <span>{t(lang, 'ফি পেমেন্ট রিসিট', 'Fee Payment Receipt')}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveRequestReceipt(null)}
+                className="text-xs px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
+                {t(lang, 'বন্ধ করুন', 'Close')}
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div
+                ref={stuReceiptRef}
+                className="bg-white border-2 border-slate-900 rounded-xl p-5 space-y-4 text-slate-900"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                      {t(lang, 'ফি পেমেন্ট রিসিট', 'Fee Payment Receipt')}
+                    </div>
+                    <h4 className="text-base font-extrabold text-slate-950">
+                      {settings.school_name}
+                    </h4>
+                    {settings.address && <p className="text-[11px] text-slate-600">{settings.address}</p>}
+                  </div>
+                  <div className="text-right text-xs">
+                    <div className="text-[10px] uppercase text-slate-500">{t(lang, 'রিসিট নং', 'Receipt No')}</div>
+                    <div className="font-mono font-extrabold text-slate-950">
+                      {activeRequestReceipt.receipt_no || activeRequestReceipt.transaction_ref}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {new Date(activeRequestReceipt.created_at).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  <div>
+                    <span className="text-[10px] uppercase text-slate-500 block">{t(lang, 'শিক্ষার্থী', 'Student')}</span>
+                    <span className="font-bold text-slate-950">
+                      {activeRequestReceipt.student_name || selectedStudent?.name || '-'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase text-slate-500 block">{t(lang, 'শ্রেণি ও রোল', 'Class & Roll')}</span>
+                    <span className="font-semibold text-slate-900">
+                      {activeRequestReceipt.class_name || selectedStudent?.class_name || '-'} · Roll{' '}
+                      {activeRequestReceipt.roll_no || selectedStudent?.roll_no || '-'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase text-slate-500 block">{t(lang, 'কোন মাসের ফি', 'Fee Month')}</span>
+                    <span className="font-bold text-emerald-800">{activeRequestReceipt.fee_month}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase text-slate-500 block">{t(lang, 'পরিমাণ', 'Amount')}</span>
+                    <span className="font-mono font-extrabold text-slate-950">
+                      ₹{Number(activeRequestReceipt.amount).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+
+                {activeRequestReceipt.payer_note && (
+                  <div className="text-xs text-slate-700">
+                    <strong>{t(lang, 'নোট:', 'Note:')}</strong> {activeRequestReceipt.payer_note}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                      activeRequestReceipt.status === 'approved'
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : activeRequestReceipt.status === 'rejected'
+                        ? 'bg-rose-50 border-rose-300 text-rose-800'
+                        : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}
+                  >
+                    {activeRequestReceipt.status === 'approved'
+                      ? t(lang, 'অনুমোদিত / ভেরিফাইড', 'Verified by Office')
+                      : activeRequestReceipt.status === 'rejected'
+                      ? t(lang, 'বাতিল', 'Rejected')
+                      : t(lang, 'অফিস যাচাই বাকি (Pending)', 'Pending Office Verification')}
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    {t(lang, 'পদ্ধতি: UPI / QR কোড', 'Mode: UPI / QR Code')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="no-print flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleSmartPrint(
+                      stuReceiptRef.current,
+                      `fee_receipt_${activeRequestReceipt.receipt_no || activeRequestReceipt.id}.pdf`
+                    )
+                  }
+                  className="px-4 py-2 rounded-lg bg-[#0D3440] hover:bg-[#092730] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{t(lang, 'রিসিট প্রিন্ট করুন', 'Print Receipt')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

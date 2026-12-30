@@ -254,6 +254,8 @@ export function initDatabase(): void {
       billing_cycle TEXT NOT NULL DEFAULT 'yearly',
       days_requested INTEGER NOT NULL DEFAULT 365,
       amount REAL NOT NULL,
+      payment_month TEXT NOT NULL DEFAULT '',
+      receipt_no TEXT NOT NULL DEFAULT '',
       transaction_ref TEXT NOT NULL,
       payer_note TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
@@ -489,6 +491,7 @@ export function initDatabase(): void {
       student_code TEXT NOT NULL DEFAULT '',
       payment_amount REAL NOT NULL DEFAULT 0,
       payment_mode TEXT NOT NULL DEFAULT '',
+      payment_month TEXT NOT NULL DEFAULT '',
       transaction_ref TEXT NOT NULL DEFAULT '',
       payment_status TEXT NOT NULL DEFAULT 'free',
       payer_note TEXT NOT NULL DEFAULT '',
@@ -784,6 +787,12 @@ export function initDatabase(): void {
   }
   if (!tableColumns('schools').includes('billing_cycle')) {
     db.exec("ALTER TABLE schools ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'yearly'");
+  }
+  if (!tableColumns('subscription_payment_requests').includes('payment_month')) {
+    db.exec("ALTER TABLE subscription_payment_requests ADD COLUMN payment_month TEXT NOT NULL DEFAULT ''");
+  }
+  if (!tableColumns('subscription_payment_requests').includes('receipt_no')) {
+    db.exec("ALTER TABLE subscription_payment_requests ADD COLUMN receipt_no TEXT NOT NULL DEFAULT ''");
   }
 
   const now = new Date().toISOString();
@@ -1187,6 +1196,11 @@ export function initDatabase(): void {
     });
     migrateTx();
     db.pragma('foreign_keys = ON');
+  }
+
+  // Ensure online_admissions table has payment_month column
+  if (!tableColumns('online_admissions').includes('payment_month')) {
+    db.exec("ALTER TABLE online_admissions ADD COLUMN payment_month TEXT NOT NULL DEFAULT ''");
   }
 
   // Ensure students table has section column

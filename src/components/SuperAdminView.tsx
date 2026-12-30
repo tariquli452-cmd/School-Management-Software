@@ -2383,8 +2383,8 @@ export default function SuperAdminView({
                   onChange={(e) => setBillingForm({ ...billingForm, payment_note: e.target.value })}
                   placeholder={t(
                     lang,
-                    'যেমন: পেমেন্ট করে UTR নম্বর জমা দিন বা WhatsApp-এ স্ক্রিনশট পাঠান।',
-                    'e.g. Pay via QR and submit the UTR / Transaction ID for fast activation.'
+                    'যেমন: QR কোডে পেমেন্ট করে মাস বেছে রিসিট তৈরি করুন।',
+                    'e.g. Pay via QR, choose the payment month, and generate your receipt.'
                   )}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
                 />
@@ -2492,9 +2492,12 @@ export default function SuperAdminView({
                             <span className="font-mono text-[11px] text-slate-500">({p.school_id})</span>
                           </div>
                           <div className="text-slate-600 mt-0.5">
-                            {p.plan_label} · <strong className="font-mono text-emerald-800">{sym}{Number(p.amount).toLocaleString('en-IN')}</strong>
+                            {p.plan_label}
+                            {p.payment_month ? ` · ${t(lang, 'মাস:', 'Month:')} ${p.payment_month}` : ''}
                             {' · '}
-                            <span className="font-mono">UTR: {p.transaction_ref}</span>
+                            <strong className="font-mono text-emerald-800">{sym}{Number(p.amount).toLocaleString('en-IN')}</strong>
+                            {' · '}
+                            <span className="font-mono">{t(lang, 'রিসিট:', 'Receipt:')} {p.receipt_no || p.transaction_ref}</span>
                           </div>
                           {p.payer_note && <div className="text-[11px] text-slate-500 mt-0.5">{p.payer_note}</div>}
                           <div className="text-[10px] text-slate-400 mt-0.5">

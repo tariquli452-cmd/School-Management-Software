@@ -104,16 +104,16 @@ export default function OnlineAdmissionView({
   const [password, setPassword] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
 
-  const proofInputRef = useRef<HTMLInputElement>(null);
-
   // Strict 2-step flow when admission fee > 0: 'details' -> 'payment' (blocks submission until paid)
   const [admissionStep, setAdmissionStep] = useState<'details' | 'payment'>('details');
 
   // Admission fee payment fields (ONLY QR Code Scan & PhonePe allowed)
   const [paymentMode, setPaymentMode] = useState<'QR Code Scan' | 'PhonePe'>('QR Code Scan');
-  const [transactionRef, setTransactionRef] = useState('');
+  const [paymentMonth, setPaymentMonth] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
   const [payerNote, setPayerNote] = useState('');
-  const [paymentProofUrl, setPaymentProofUrl] = useState('');
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [upiCopied, setUpiCopied] = useState(false);
   const [paymentQrDataUrl, setPaymentQrDataUrl] = useState('');
@@ -130,10 +130,7 @@ export default function OnlineAdmissionView({
   const predictedRollNo = config?.nextRollByClass?.[className] || '01';
   const predictedSerial = config?.nextAdmissionSerial || 1;
   const predictedStudentCode = config?.nextStudentCode || '';
-  const cleanedTxnRef = transactionRef.replace(/\s+/g, '');
-  const isTxnRefValid =
-    /^[A-Za-z0-9_-]{8,64}$/.test(cleanedTxnRef) && !/^(.)\1+$/.test(cleanedTxnRef);
-  const isPaymentReady = requiredFee <= 0 || (isTxnRefValid && paymentConfirmed);
+  const isPaymentReady = requiredFee <= 0 || paymentConfirmed;
 
   const upiQueryParams = useMemo(() => {
     const upi = (effectiveSettings.upi_id || '').trim();
@@ -208,7 +205,8 @@ export default function OnlineAdmissionView({
       `Father: ${selectedPrintApp.father_name}`,
       `Phone: ${selectedPrintApp.phone}`,
       `Admission Fee: ₹${Number(selectedPrintApp.payment_amount || 0)} (${(selectedPrintApp.payment_status || 'free').toUpperCase()})`,
-      ...(selectedPrintApp.transaction_ref ? [`UTR/Ref: ${selectedPrintApp.transaction_ref}`] : []),
+      ...(selectedPrintApp.payment_month ? [`Month: ${selectedPrintApp.payment_month}`] : []),
+      ...(selectedPrintApp.transaction_ref ? [`Receipt No: ${selectedPrintApp.transaction_ref}`] : []),
     ].join('\n');
 
     QRCode.toDataURL(payload, {
@@ -316,22 +314,6 @@ export default function OnlineAdmissionView({
     }
   };
 
-  const handlePaymentProofUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError('');
-    try {
-      const compressed = await compressImageFile(file, 480);
-      setPaymentProofUrl(compressed);
-    } catch {
-      setError(
-        t(lang, 'পেমেন্ট স্ক্রিনশট আপলোড করতে সমস্যা হয়েছে। অন্য ছবি দিন।', 'Failed to process payment screenshot.')
-      );
-    } finally {
-      if (proofInputRef.current) proofInputRef.current.value = '';
-    }
-  };
-
   const resetAdmissionInputs = () => {
     setName('');
     setDob('');
@@ -344,9 +326,7 @@ export default function OnlineAdmissionView({
     setAddress('');
     setPassword('');
     setPhotoUrl('');
-    setTransactionRef('');
     setPayerNote('');
-    setPaymentProofUrl('');
     setPaymentConfirmed(false);
     setAdmissionStep('details');
     setError('');
@@ -398,16 +378,6 @@ export default function OnlineAdmissionView({
     }
 
     if (requiredFee > 0) {
-      if (!isTxnRefValid) {
-        setError(
-          t(
-            lang,
-            `অনুগ্রহ করে ₹${requiredFee} এডমিশন ফি পেমেন্ট করে সঠিক ৮+ অক্ষরের UTR / Transaction Reference নাম্বার দিন।`,
-            `Please pay ₹${requiredFee} admission fee and enter a valid UTR / Transaction Reference Number (8+ characters).`
-          )
-        );
-        return;
-      }
       if (!paymentConfirmed) {
         setError(
           t(
@@ -443,10 +413,9 @@ export default function OnlineAdmissionView({
             password: password.trim(),
             photo_url: photoUrl,
             payment_mode: requiredFee > 0 ? paymentMode : 'Free',
-            transaction_ref: requiredFee > 0 ? cleanedTxnRef.toUpperCase() : '',
+            payment_month: requiredFee > 0 ? paymentMonth : '',
             payer_note: payerNote.trim(),
             payment_confirmed: requiredFee > 0 ? paymentConfirmed : true,
-            payment_proof_url: requiredFee > 0 ? paymentProofUrl : '',
           }),
         }
       );
@@ -983,7 +952,13 @@ export default function OnlineAdmissionView({
                         </span>
                       </div>
                       <div>
-                        <span className="text-[10px] uppercase text-slate-500 block">UTR / Ref No.</span>
+                        <span className="text-[10px] uppercase text-slate-500 block">Payment Month</span>
+                        <span className="font-semibold text-emerald-800">
+                          {selectedPrintApp.payment_month || '—'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase text-slate-500 block">Receipt / Ref No.</span>
                         <span className="font-mono font-semibold text-slate-900">
                           {selectedPrintApp.transaction_ref || '—'}
                         </span>
@@ -1403,77 +1378,22 @@ export default function OnlineAdmissionView({
 
                           <div>
                             <label className="block text-xs font-semibold text-emerald-950 mb-1">
-                              {t(lang, 'UTR / Transaction Reference নাম্বার (কমপক্ষে ৮ অক্ষর) *', 'UTR / Transaction Reference Number (8+ chars) *')}
+                              {t(lang, 'কোন মাসের পেমেন্ট *', 'Payment Month *')}
                             </label>
                             <input
-                              type="text"
+                              type="month"
                               required
-                              value={transactionRef}
-                              onChange={(e) => setTransactionRef(e.target.value)}
-                              placeholder="e.g. 435612987654"
-                              className={`w-full px-3.5 py-2.5 text-sm border rounded-xl bg-white font-mono ${
-                                transactionRef.length > 0 && !isTxnRefValid
-                                  ? 'border-red-400 focus:outline-red-500'
-                                  : isTxnRefValid
-                                  ? 'border-emerald-500'
-                                  : 'border-emerald-300'
-                              }`}
+                              value={paymentMonth}
+                              onChange={(e) => setPaymentMonth(e.target.value)}
+                              className="w-full px-3.5 py-2 text-sm border border-emerald-300 rounded-xl bg-white"
                             />
-                            {transactionRef.length > 0 && !isTxnRefValid && (
-                              <p className="mt-1 text-[11px] font-medium text-red-700">
-                                {t(
-                                  lang,
-                                  'সঠিক UTR / রেফারেন্স নাম্বার দিন (কমপক্ষে ৮টি ইংরেজি অক্ষর বা সংখ্যা)।',
-                                  'Enter a valid UTR/reference number (at least 8 letters or digits).'
-                                )}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Optional Payment Screenshot Proof */}
-                          <div>
-                            <label className="block text-xs font-semibold text-emerald-950 mb-1">
-                              {t(lang, 'পেমেন্ট স্ক্রিনশট / রসিদের ছবি (ঐচ্ছিক)', 'Payment Screenshot / Receipt (Optional)')}
-                            </label>
-                            <div className="flex flex-wrap items-center gap-3">
-                              <div className="relative inline-flex">
-                                <button
-                                  type="button"
-                                  className="px-3 py-2 text-xs font-semibold border border-emerald-300 rounded-xl bg-white hover:bg-emerald-50 text-emerald-950 flex items-center gap-1.5 cursor-pointer"
-                                >
-                                  <Upload className="w-3.5 h-3.5" />
-                                  <span>
-                                    {paymentProofUrl
-                                      ? t(lang, 'স্ক্রিনশট পরিবর্তন করুন', 'Change Screenshot')
-                                      : t(lang, 'স্ক্রিনশট আপলোড করুন', 'Upload Screenshot')}
-                                  </span>
-                                </button>
-                                <input
-                                  ref={proofInputRef}
-                                  type="file"
-                                  accept="image/*"
-                                  onChange={handlePaymentProofUpload}
-                                  className="absolute inset-0 opacity-0 cursor-pointer"
-                                  aria-label="Upload Payment Screenshot"
-                                />
-                              </div>
-                              {paymentProofUrl && (
-                                <div className="flex items-center gap-2">
-                                  <img
-                                    src={paymentProofUrl}
-                                    alt="Payment Proof Preview"
-                                    className="w-10 h-10 rounded-lg border border-emerald-300 object-cover bg-white"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => setPaymentProofUrl('')}
-                                    className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
-                                  >
-                                    {t(lang, 'মুছুন', 'Remove')}
-                                  </button>
-                                </div>
+                            <p className="mt-1 text-[11px] text-emerald-800">
+                              {t(
+                                lang,
+                                'UTR বা ট্রানজেকশন আইডি লাগবে না — জমা দিলেই প্রিন্টযোগ্য রিসিট তৈরি হয়ে যাবে।',
+                                'No UTR needed — a printable receipt number is generated automatically.'
                               )}
-                            </div>
+                            </p>
                           </div>
 
                           <div>
@@ -1502,8 +1422,8 @@ export default function OnlineAdmissionView({
                         <span className="text-xs font-semibold text-slate-900 leading-relaxed">
                           {t(
                             lang,
-                            `আমি নিশ্চিত করছি যে আমি ₹${requiredFee.toLocaleString('en-IN')} এডমিশন ফি পেমেন্ট সম্পন্ন করেছি এবং উপরে সঠিক UTR / রেফারেন্স নাম্বার দিয়েছি।`,
-                            `I confirm that I have paid the ₹${requiredFee.toLocaleString('en-IN')} admission fee and entered the valid UTR / transaction reference number above.`
+                            `আমি নিশ্চিত করছি যে আমি ₹${requiredFee.toLocaleString('en-IN')} এডমিশন ফি পেমেন্ট সম্পন্ন করেছি। জমা দেওয়ার সাথে সাথে প্রিন্টযোগ্য রিসিট তৈরি হবে।`,
+                            `I confirm that I have paid the ₹${requiredFee.toLocaleString('en-IN')} admission fee and want to generate my printable receipt.`
                           )}
                         </span>
                       </label>

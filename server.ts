@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -770,7 +771,7 @@ app.get('/api/public/my-admissions', requireApplicantAuth, (req: ApplicantAuthen
       `SELECT id, application_no, admission_serial, assigned_roll_no, name, dob, class_name,
               father_name, mother_name, father_occupation, phone, email, aadhaar_no, blood_group,
               address, previous_school, photo_url, status, student_code,
-              payment_amount, payment_mode, transaction_ref, payment_status, payer_note,
+              payment_amount, payment_mode, payment_month, transaction_ref, payment_status, payer_note,
               payment_proof_url, admin_note, created_at, reviewed_at
        FROM online_admissions
        WHERE school_id = ? AND applicant_id = ?
@@ -817,14 +818,10 @@ app.post('/api/public/admissions', requireApplicantAuth, (req: ApplicantAuthenti
   const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
 
   const rawPaymentMode = safeStr(req.body?.payment_mode, 40);
+  const rawPaymentMonth = safeStr(req.body?.payment_month, 40);
   const transactionRef = safeStr(req.body?.transaction_ref, 100);
   const payerNote = safeStr(req.body?.payer_note, 200);
   const paymentConfirmed = req.body?.payment_confirmed === true;
-  const rawPaymentProof = req.body?.payment_proof_url;
-  const paymentProofUrl =
-    typeof rawPaymentProof === 'string' && rawPaymentProof.length <= 450_000
-      ? safeImageDataOrUrl(rawPaymentProof)
-      : '';
 
   if (!name || !dob || !className || !fatherName || !phone || !address) {
     res.status(400).json({
@@ -864,6 +861,7 @@ app.post('/api/public/admissions', requireApplicantAuth, (req: ApplicantAuthenti
   const requiredFee = Math.max(0, Number(feeCfg?.admission_fee_amount) || 0);
 
   let paymentMode = 'Free';
+  let paymentMonth = '';
   let paymentStatus = 'free';
   let finalTxnRef = '';
 
@@ -881,30 +879,52 @@ app.post('/api/public/admissions', requireApplicantAuth, (req: ApplicantAuthenti
       });
       return;
     }
-    const cleanedRef = transactionRef.replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9_-]{8,64}$/.test(cleanedRef) || /^(.)\1+$/.test(cleanedRef)) {
-      res.status(400).json({
-        error: `Please pay ₹${requiredFee} admission fee and enter a valid UTR / Transaction Reference Number (at least 8 characters).`,
+    const ymCompact = new Date().toISOString().slice(0, 7).replace('-', '');
+    if (/^\d{4}-\d{2}$/.test(rawPaymentMonth)) {
+      const [y, m] = rawPaymentMonth.split('-').map(Number);
+      paymentMonth = new Date(Date.UTC(y, Math.max(0, m - 1), 1)).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
       });
-      return;
+    } else if (rawPaymentMonth) {
+      paymentMonth = rawPaymentMonth;
+    } else {
+      paymentMonth = new Date().toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
     }
-    const dupOnline = db
-      .prepare(
-        "SELECT id FROM online_admissions WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status != 'rejected'"
-      )
-      .get(schoolId, cleanedRef);
-    const dupFee = db
-      .prepare("SELECT id FROM fees WHERE school_id = ? AND transaction_ref != '' AND LOWER(transaction_ref) = LOWER(?)")
-      .get(schoolId, cleanedRef);
-    if (dupOnline || dupFee) {
-      res.status(409).json({
-        error: 'This UTR / Transaction Reference Number has already been used. Please enter a unique payment reference.',
-      });
-      return;
+
+    const cleanedRef = transactionRef.replace(/\s+/g, '');
+    if (cleanedRef) {
+      if (!/^[A-Za-z0-9_-]{4,64}$/.test(cleanedRef)) {
+        res.status(400).json({
+          error: 'Please enter a valid payment reference number or leave it blank for an auto-generated receipt ID.',
+        });
+        return;
+      }
+      const dupOnline = db
+        .prepare(
+          "SELECT id FROM online_admissions WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status != 'rejected'"
+        )
+        .get(schoolId, cleanedRef);
+      const dupFee = db
+        .prepare("SELECT id FROM fees WHERE school_id = ? AND transaction_ref != '' AND LOWER(transaction_ref) = LOWER(?)")
+        .get(schoolId, cleanedRef);
+      if (dupOnline || dupFee) {
+        res.status(409).json({
+          error: 'This payment reference number has already been used.',
+        });
+        return;
+      }
+      finalTxnRef = cleanedRef.toUpperCase();
+    } else {
+      finalTxnRef = `ADM-${ymCompact}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     }
     paymentMode = rawPaymentMode;
     paymentStatus = 'submitted';
-    finalTxnRef = cleanedRef.toUpperCase();
   }
 
   const passwordHash = password ? hashPassword(password) : '';
@@ -925,9 +945,9 @@ app.post('/api/public/admissions', requireApplicantAuth, (req: ApplicantAuthenti
             name, dob, class_name, father_name, mother_name,
             father_occupation, phone, email, aadhaar_no, blood_group, address,
             previous_school, photo_url, password_hash, status, student_code,
-            payment_amount, payment_mode, transaction_ref, payment_status, payer_note,
+            payment_amount, payment_mode, payment_month, transaction_ref, payment_status, payer_note,
             payment_proof_url, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           schoolId,
@@ -952,10 +972,11 @@ app.post('/api/public/admissions', requireApplicantAuth, (req: ApplicantAuthenti
           nextSeq.studentCode,
           requiredFee,
           paymentMode,
+          paymentMonth,
           finalTxnRef,
           paymentStatus,
           payerNote,
-          requiredFee > 0 ? paymentProofUrl : '',
+          '',
           now
         );
 
@@ -964,7 +985,7 @@ app.post('/api/public/admissions', requireApplicantAuth, (req: ApplicantAuthenti
           `SELECT id, application_no, admission_serial, assigned_roll_no, name, dob, class_name,
                   father_name, mother_name, father_occupation, phone, email, aadhaar_no, blood_group,
                   address, previous_school, photo_url, status, student_code,
-                  payment_amount, payment_mode, transaction_ref, payment_status, payer_note,
+                  payment_amount, payment_mode, payment_month, transaction_ref, payment_status, payer_note,
                   payment_proof_url, admin_note, created_at, reviewed_at
            FROM online_admissions WHERE id = ? AND school_id = ?`
         )
@@ -2242,7 +2263,7 @@ const ONLINE_ADMISSION_PUBLIC_COLUMNS = `
   id, school_id, application_no, admission_serial, assigned_roll_no, name, dob, class_name,
   father_name, mother_name, father_occupation, phone, email, aadhaar_no, blood_group,
   address, previous_school, photo_url, status, student_code,
-  payment_amount, payment_mode, transaction_ref, payment_status, payer_note, payment_proof_url,
+  payment_amount, payment_mode, payment_month, transaction_ref, payment_status, payer_note, payment_proof_url,
   admin_note, reviewed_by, reviewed_at, created_at,
   CASE WHEN password_hash != '' THEN 1 ELSE 0 END as has_password
 `;
@@ -3193,15 +3214,11 @@ app.post('/api/payment-requests', requireAuth, requireRole('student', 'admin'), 
   const studentId = user.role === 'student' ? user.id : Number(req.body?.student_id);
   const feeMonth = safeStr(req.body?.fee_month, 60);
   const amount = Math.round((Number(req.body?.amount) || 0) * 100) / 100;
-  const transactionRef = safeStr(req.body?.transaction_ref, 80);
+  const rawTransactionRef = safeStr(req.body?.transaction_ref, 80);
   const payerNote = safeStr(req.body?.payer_note, 200);
 
   if (!Number.isInteger(studentId) || studentId <= 0 || !feeMonth || amount <= 0) {
     res.status(400).json({ error: 'Valid fee month and positive amount are required.' });
-    return;
-  }
-  if (!transactionRef || transactionRef.length < 4) {
-    res.status(400).json({ error: 'Please enter a valid Transaction ID / UTR reference (min 4 characters).' });
     return;
   }
 
@@ -3213,24 +3230,30 @@ app.post('/api/payment-requests', requireAuth, requireRole('student', 'admin'), 
     return;
   }
 
-  const dup = db
-    .prepare("SELECT id FROM payment_requests WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status != 'rejected'")
-    .get(schoolId, transactionRef);
-  if (dup) {
-    res.status(409).json({ error: 'This Transaction ID / UTR has already been submitted.' });
-    return;
+  const now = new Date().toISOString();
+  const ymCompact = now.slice(0, 7).replace('-', '');
+  const autoReceiptNo = `FEE-${ymCompact}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const finalRef = rawTransactionRef || autoReceiptNo;
+
+  if (rawTransactionRef) {
+    const dup = db
+      .prepare("SELECT id FROM payment_requests WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status != 'rejected'")
+      .get(schoolId, rawTransactionRef);
+    if (dup) {
+      res.status(409).json({ error: 'This Transaction ID / UTR has already been submitted.' });
+      return;
+    }
   }
 
   const settingsRow = getSchoolById(schoolId);
-  const now = new Date().toISOString();
 
   const info = db
     .prepare(`
       INSERT INTO payment_requests (
-        school_id, student_id, fee_month, amount, upi_id, transaction_ref, payer_note, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        school_id, student_id, fee_month, amount, upi_id, transaction_ref, receipt_no, payer_note, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
     `)
-    .run(schoolId, studentId, feeMonth, amount, settingsRow?.upi_id || '', transactionRef, payerNote, now);
+    .run(schoolId, studentId, feeMonth, amount, settingsRow?.upi_id || '', finalRef, autoReceiptNo, payerNote, now);
 
   const created = db
     .prepare(`

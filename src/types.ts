@@ -125,6 +125,8 @@ export interface SubscriptionPaymentRequest {
   billing_cycle: 'monthly' | 'half_yearly' | 'yearly';
   days_requested: number;
   amount: number;
+  payment_month?: string;
+  receipt_no?: string;
   transaction_ref: string;
   payer_note: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -390,6 +392,7 @@ export interface OnlineAdmission {
   student_code: string;
   payment_amount?: number;
   payment_mode?: string;
+  payment_month?: string;
   transaction_ref?: string;
   payment_status?: 'free' | 'submitted' | 'pending_cash' | 'verified' | string;
   payer_note?: string;

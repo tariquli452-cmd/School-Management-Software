@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Express, Request } from 'express';
 import {
   SUPER_ADMIN_SCHOOL_ID,
@@ -281,36 +282,58 @@ export function registerSuperAdminRoutes(
         : requestedAmount;
     const finalAmount = expectedAmount > 0 ? expectedAmount : requestedAmount;
 
-    const transactionRef = safeStr(req.body?.transaction_ref, 80);
+    const rawMonth = safeStr(req.body?.payment_month, 40);
+    const now = new Date().toISOString();
+    const ymCompact = now.slice(0, 7).replace('-', '');
+    let paymentMonth = '';
+    if (/^\d{4}-\d{2}$/.test(rawMonth)) {
+      const [y, m] = rawMonth.split('-').map(Number);
+      paymentMonth = new Date(Date.UTC(y, Math.max(0, m - 1), 1)).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+    } else if (rawMonth) {
+      paymentMonth = rawMonth;
+    } else {
+      paymentMonth = new Date(now).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+    }
+
+    const rawRef = safeStr(req.body?.transaction_ref, 80);
     const payerNote = safeStr(req.body?.payer_note, 250);
 
     if (finalAmount <= 0) {
       res.status(400).json({ error: 'Please enter a valid payment amount greater than 0.' });
       return;
     }
-    if (transactionRef.length < 4) {
-      res.status(400).json({ error: 'Please enter a valid UTR / Transaction ID (minimum 4 characters).' });
-      return;
+
+    const receiptNo = `SUB-${ymCompact}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const finalRef = rawRef || receiptNo;
+
+    if (rawRef) {
+      const dup = db
+        .prepare(
+          "SELECT id FROM subscription_payment_requests WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status IN ('pending', 'approved') LIMIT 1"
+        )
+        .get(schoolId, rawRef);
+      if (dup) {
+        res.status(409).json({ error: 'This transaction reference has already been submitted.' });
+        return;
+      }
     }
 
-    const dup = db
-      .prepare(
-        "SELECT id FROM subscription_payment_requests WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status IN ('pending', 'approved') LIMIT 1"
-      )
-      .get(schoolId, transactionRef);
-    if (dup) {
-      res.status(409).json({ error: 'This transaction reference has already been submitted.' });
-      return;
-    }
-
-    const now = new Date().toISOString();
     const daysRequested = CYCLE_DAYS[billingCycle];
     const planLabel = CYCLE_LABELS[billingCycle];
     const info = db
       .prepare(
         `INSERT INTO subscription_payment_requests (
-          school_id, school_name, plan_label, billing_cycle, days_requested, amount, transaction_ref, payer_note, status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+          school_id, school_name, plan_label, billing_cycle, days_requested, amount,
+          payment_month, receipt_no, transaction_ref, payer_note, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
       )
       .run(
         schoolId,
@@ -319,7 +342,9 @@ export function registerSuperAdminRoutes(
         billingCycle,
         daysRequested,
         finalAmount,
-        transactionRef,
+        paymentMonth,
+        receiptNo,
+        finalRef,
         payerNote,
         now
       );
