@@ -239,6 +239,8 @@ function toPublicSchoolInfo(school: SchoolRecord | undefined): Record<string, un
     subscription_status: school.subscription_status,
     subscription_plan: school.subscription_plan === 'trial' ? 'trial' : 'paid',
     trial_started_at: school.trial_started_at || '',
+    subscription_fee: Number(school.subscription_fee) || 0,
+    billing_cycle: school.billing_cycle === 'monthly' || school.billing_cycle === 'half_yearly' ? school.billing_cycle : 'yearly',
     expiry_date: school.expiry_date,
     design_config: parseSchoolDesignConfig(school),
   };
@@ -6294,7 +6296,7 @@ app.put('/api/fee-structures', requireAuth, requireRole('admin'), (req: Authenti
 
 app.put('/api/cloud/schedule', requireAuth, requireRole('admin'), (req: AuthenticatedRequest, res) => {
   const schoolId = req.authUser!.school_id;
-  const allowedFreq = new Set(['manual', 'daily', 'weekly']);
+  const allowedFreq = new Set(['manual', '30s', '15m', 'daily', 'weekly']);
   const current = getSchoolById(schoolId);
   const rawFreq = req.body?.cloud_backup_frequency;
   const freq = typeof rawFreq === 'string' && allowedFreq.has(rawFreq)

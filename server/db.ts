@@ -93,6 +93,8 @@ export interface SchoolRecord {
   subscription_status: 'Active' | 'Inactive';
   subscription_plan?: 'paid' | 'trial';
   trial_started_at?: string;
+  subscription_fee?: number;
+  billing_cycle?: 'monthly' | 'half_yearly' | 'yearly';
   expiry_date: string;
   design_config_json?: string;
   cloud_backup_frequency?: string;
@@ -233,6 +235,8 @@ export function initDatabase(): void {
       subscription_status TEXT NOT NULL DEFAULT 'Active' CHECK(subscription_status IN ('Active', 'Inactive')),
       subscription_plan TEXT NOT NULL DEFAULT 'paid' CHECK(subscription_plan IN ('paid', 'trial')),
       trial_started_at TEXT NOT NULL DEFAULT '',
+      subscription_fee REAL NOT NULL DEFAULT 0,
+      billing_cycle TEXT NOT NULL DEFAULT 'yearly',
       expiry_date TEXT NOT NULL DEFAULT '',
       design_config_json TEXT NOT NULL DEFAULT '{}',
       cloud_backup_frequency TEXT NOT NULL DEFAULT 'manual',
@@ -241,6 +245,25 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS subscription_payment_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id TEXT NOT NULL,
+      school_name TEXT NOT NULL DEFAULT '',
+      plan_label TEXT NOT NULL DEFAULT 'Yearly Plan',
+      billing_cycle TEXT NOT NULL DEFAULT 'yearly',
+      days_requested INTEGER NOT NULL DEFAULT 365,
+      amount REAL NOT NULL,
+      transaction_ref TEXT NOT NULL,
+      payer_note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+      admin_note TEXT NOT NULL DEFAULT '',
+      reviewed_by TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sub_pay_school ON subscription_payment_requests(school_id);
+    CREATE INDEX IF NOT EXISTS idx_sub_pay_status ON subscription_payment_requests(status);
 
     CREATE TABLE IF NOT EXISTS school_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -755,6 +778,12 @@ export function initDatabase(): void {
   }
   if (!tableColumns('schools').includes('trial_started_at')) {
     db.exec("ALTER TABLE schools ADD COLUMN trial_started_at TEXT NOT NULL DEFAULT ''");
+  }
+  if (!tableColumns('schools').includes('subscription_fee')) {
+    db.exec('ALTER TABLE schools ADD COLUMN subscription_fee REAL NOT NULL DEFAULT 0');
+  }
+  if (!tableColumns('schools').includes('billing_cycle')) {
+    db.exec("ALTER TABLE schools ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'yearly'");
   }
 
   const now = new Date().toISOString();

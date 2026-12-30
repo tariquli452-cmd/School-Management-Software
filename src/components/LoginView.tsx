@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, Download, Lock, LogIn, PlayCircle, School, ShieldCheck, Sparkles, UserCheck, UserPlus, Users, X } from 'lucide-react';
+import { ArrowLeft, Download, Lock, LogIn, Phone, PlayCircle, School, ShieldCheck, Sparkles, UserCheck, UserPlus, Users, X } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { t } from '../i18n';
+import OwnerContactModal, { type OwnerContactInfo } from './OwnerContactModal';
 import PWAInstallButton from './PWAInstallButton';
+import SubscriptionPaymentModal from './SubscriptionPaymentModal';
 import type { AuthUser, Language, SchoolSettings } from '../types';
 
 interface LoginViewProps {
   settings: SchoolSettings;
+  ownerContact?: OwnerContactInfo;
   adminConfigured: boolean;
   usesEnvPasscode: boolean;
   defaultAdminUsername: string;
@@ -21,6 +24,7 @@ interface LoginViewProps {
 
 export default function LoginView({
   settings,
+  ownerContact = { name: '', phone: '', whatsapp: '', email: '', note: '' },
   adminConfigured,
   usesEnvPasscode,
   initialSchoolId = '',
@@ -42,6 +46,8 @@ export default function LoginView({
   const [error, setError] = useState(externalError);
   const [setupDone, setSetupDone] = useState(adminConfigured);
   const [activeVideo, setActiveVideo] = useState<'tutorial' | 'promo' | null>(null);
+  const [showOwnerContact, setShowOwnerContact] = useState(false);
+  const [showSubPay, setShowSubPay] = useState(false);
 
   // 15-day free trial school self-registration state
   const [showSchoolSignup, setShowSchoolSignup] = useState(false);
@@ -270,6 +276,18 @@ export default function LoginView({
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 <span>{t(lang, 'MP4 ডাউনলোড', 'Download MP4')}</span>
               </a>
+              <button
+                type="button"
+                onClick={() => setShowOwnerContact(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Phone className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {ownerContact.phone
+                    ? t(lang, `সাবস্ক্রিপশন / ওনার (${ownerContact.phone})`, `Owner Contact (${ownerContact.phone})`)
+                    : t(lang, 'ওনারের সাথে যোগাযোগ', 'Contact Owner')}
+                </span>
+              </button>
             </div>
           </div>
         </section>
@@ -343,8 +361,16 @@ export default function LoginView({
             )}
 
             {error && (
-              <div className="mb-5 px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-xs font-medium text-red-700">
-                {error}
+              <div className="mb-5 px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-xs font-medium text-red-700 space-y-2">
+                <div>{error}</div>
+                <button
+                  type="button"
+                  onClick={() => setShowOwnerContact(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-red-200 text-red-800 hover:bg-red-100 text-[11px] font-bold cursor-pointer"
+                >
+                  <Phone className="w-3 h-3" />
+                  <span>{t(lang, 'ওনারের সাথে যোগাযোগ করুন (সাবস্ক্রিপশন / সহায়তা)', 'Contact Owner (Subscription / Help)')}</span>
+                </button>
               </div>
             )}
 
@@ -802,6 +828,26 @@ export default function LoginView({
             </div>
           </div>
         </div>
+      )}
+      {showOwnerContact && (
+        <OwnerContactModal
+          contact={ownerContact}
+          schoolId={schoolId.trim().toUpperCase() || settings.school_id}
+          schoolName={settings.school_name}
+          lang={lang}
+          onOpenPayQr={() => setShowSubPay(true)}
+          onClose={() => setShowOwnerContact(false)}
+        />
+      )}
+      {showSubPay && (
+        <SubscriptionPaymentModal
+          lang={lang}
+          ownerContact={ownerContact}
+          schoolId={schoolId.trim().toUpperCase() || settings.school_id}
+          schoolName={settings.school_name}
+          isSchoolAdmin={false}
+          onClose={() => setShowSubPay(false)}
+        />
       )}
     </div>
   );

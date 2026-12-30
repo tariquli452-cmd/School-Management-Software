@@ -24,6 +24,7 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  Phone,
   QrCode,
   Receipt,
   School,
@@ -58,6 +59,7 @@ import MarksheetModule from './components/MarksheetModule';
 import NoticeModule from './components/NoticeModule';
 import OfflineIndicator from './components/OfflineIndicator';
 import OnlineAdmissionView from './components/OnlineAdmissionView';
+import OwnerContactModal, { type OwnerContactInfo } from './components/OwnerContactModal';
 import PayrollModule from './components/PayrollModule';
 import PromotionModule from './components/PromotionModule';
 import PWAInstallButton from './components/PWAInstallButton';
@@ -66,6 +68,7 @@ import RoutineModule from './components/RoutineModule';
 import SettingsModule from './components/SettingsModule';
 import StudentListModule from './components/StudentListModule';
 import SubjectManagerModule from './components/SubjectManagerModule';
+import SubscriptionPaymentModal from './components/SubscriptionPaymentModal';
 import SuperAdminView from './components/SuperAdminView';
 import TeacherModule from './components/TeacherModule';
 import TransportModule from './components/TransportModule';
@@ -206,6 +209,15 @@ export default function App() {
 
   const [focusedStudentId, setFocusedStudentId] = useState<number | null>(null);
   const [previewAdmissionStudent, setPreviewAdmissionStudent] = useState<Student | null>(null);
+  const [ownerContact, setOwnerContact] = useState<OwnerContactInfo>({
+    name: '',
+    phone: '',
+    whatsapp: '',
+    email: '',
+    note: '',
+  });
+  const [showOwnerContact, setShowOwnerContact] = useState(false);
+  const [showSubPay, setShowSubPay] = useState(false);
 
   useEffect(() => {
     const onPopState = () => {
@@ -251,8 +263,20 @@ export default function App() {
           }
           return null;
         }),
-      ]).then(([info, status, me]) => {
+        fetch('/api/public/owner-contact', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+      ]).then(([info, status, me, contact]) => {
         if (!active) return;
+        if (contact && typeof contact === 'object') {
+          setOwnerContact({
+            name: String((contact as OwnerContactInfo).name || ''),
+            phone: String((contact as OwnerContactInfo).phone || ''),
+            whatsapp: String((contact as OwnerContactInfo).whatsapp || ''),
+            email: String((contact as OwnerContactInfo).email || ''),
+            note: String((contact as OwnerContactInfo).note || ''),
+          });
+        }
         if (info && Object.keys(info).length > 0) {
           setSettings(info);
         }
@@ -431,6 +455,7 @@ export default function App() {
       <>
         <LoginView
           settings={settings}
+          ownerContact={ownerContact}
           adminConfigured={authStatus.adminConfigured}
           usesEnvPasscode={authStatus.usesEnvPasscode}
           defaultAdminUsername={authStatus.adminUsername}
@@ -720,6 +745,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {(user.role === 'admin' || user.role === 'teacher') && (
+              <button
+                type="button"
+                onClick={() => setShowOwnerContact(true)}
+                className="no-print px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                title={t(lang, 'ওনারের সাথে যোগাযোগ / সাবস্ক্রিপশন', 'Contact Owner / Subscription')}
+              >
+                <Phone className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">{t(lang, 'সাপোর্ট / সাবস্ক্রিপশন', 'Owner Contact')}</span>
+              </button>
+            )}
             <PWAInstallButton
               lang={lang}
               schoolName={settings.school_name || t(lang, 'স্কুল ম্যানেজমেন্ট সফটওয়্যার', 'School Management Software')}
@@ -753,13 +789,28 @@ export default function App() {
                     `Free Trial Active · ${daysLeft} day${daysLeft === 1 ? '' : 's'} remaining (ends ${settings.expiry_date}) · School ID: ${settings.school_id || user.school_id}`
                   )}
                 </span>
-                <span className="text-[11px] font-semibold text-amber-800">
-                  {t(
-                    lang,
-                    'পূর্ণ লাইসেন্সের জন্য সুপার অ্যাডমিনের সাথে যোগাযোগ করুন',
-                    'Contact Super Admin to upgrade'
-                  )}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSubPay(true)}
+                    className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode className="w-3 h-3" />
+                    <span>{t(lang, 'QR পেমেন্ট করে চালু করুন', 'Pay via QR')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowOwnerContact(true)}
+                    className="px-3 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Phone className="w-3 h-3" />
+                    <span>
+                      {ownerContact.phone
+                        ? t(lang, `কল / সাপোর্ট (${ownerContact.phone})`, `Contact (${ownerContact.phone})`)
+                        : t(lang, 'ওনারের সাথে যোগাযোগ', 'Contact Owner')}
+                    </span>
+                  </button>
+                </div>
               </div>
             );
           })()}
@@ -993,6 +1044,8 @@ export default function App() {
 
           {currentTab === 'homework' && (
             <HomeworkModule
+              settings={settings}
+              students={students}
               subjects={subjects}
               role={user.role}
               defaultClass={user.class_name}
@@ -1078,6 +1131,32 @@ export default function App() {
         </main>
       </div>
       <OfflineIndicator lang={lang} />
+      {showOwnerContact && (
+        <OwnerContactModal
+          contact={ownerContact}
+          schoolId={settings.school_id || user.school_id}
+          schoolName={settings.school_name}
+          planLabel={
+            settings.subscription_plan === 'trial'
+              ? t(lang, 'ফ্রি ট্রায়াল', 'Free Trial')
+              : t(lang, 'পেইড প্ল্যান', 'Paid Plan')
+          }
+          expiryDate={settings.expiry_date}
+          lang={lang}
+          onOpenPayQr={user.role === 'admin' ? () => setShowSubPay(true) : undefined}
+          onClose={() => setShowOwnerContact(false)}
+        />
+      )}
+      {showSubPay && user.role === 'admin' && (
+        <SubscriptionPaymentModal
+          lang={lang}
+          ownerContact={ownerContact}
+          schoolId={settings.school_id || user.school_id}
+          schoolName={settings.school_name}
+          isSchoolAdmin
+          onClose={() => setShowSubPay(false)}
+        />
+      )}
     </div>
   );
 }

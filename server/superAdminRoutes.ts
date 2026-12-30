@@ -8,6 +8,7 @@ import {
   signToken,
   timingSafeEqualStr,
   verifyPassword,
+  type AuthenticatedRequest,
 } from './auth.ts';
 import {
   db,
@@ -47,6 +48,112 @@ function getEnvSuperAdminPasscode(): string {
   return process.env.SUPER_ADMIN_PASSCODE ? process.env.SUPER_ADMIN_PASSCODE.trim() : '';
 }
 
+export interface OwnerContactInfo {
+  name: string;
+  phone: string;
+  whatsapp: string;
+  email: string;
+  note: string;
+}
+
+function readOwnerContact(): OwnerContactInfo {
+  try {
+    const row = db
+      .prepare("SELECT value FROM system_config WHERE key = 'owner_contact'")
+      .get() as { value?: string } | undefined;
+    if (!row?.value) {
+      return { name: '', phone: '', whatsapp: '', email: '', note: '' };
+    }
+    const parsed = JSON.parse(row.value) as Partial<OwnerContactInfo>;
+    return {
+      name: safeStr(parsed.name, 100),
+      phone: safeStr(parsed.phone, 40),
+      whatsapp: safeStr(parsed.whatsapp, 40),
+      email: safeStr(parsed.email, 120),
+      note: safeStr(parsed.note, 300),
+    };
+  } catch {
+    return { name: '', phone: '', whatsapp: '', email: '', note: '' };
+  }
+}
+
+export interface SubscriptionBillingConfig {
+  currency: 'INR' | 'BDT';
+  monthly_fee: number;
+  half_yearly_fee: number;
+  yearly_fee: number;
+  upi_id: string;
+  upi_payee_name: string;
+  qr_image_url: string;
+  payment_note: string;
+}
+
+const VALID_BILLING_CYCLES = new Set(['monthly', 'half_yearly', 'yearly']);
+const CYCLE_DAYS: Record<'monthly' | 'half_yearly' | 'yearly', number> = {
+  monthly: 30,
+  half_yearly: 180,
+  yearly: 365,
+};
+const CYCLE_LABELS: Record<'monthly' | 'half_yearly' | 'yearly', string> = {
+  monthly: 'Monthly Plan (30 Days)',
+  half_yearly: 'Half-Yearly Plan (180 Days)',
+  yearly: 'Yearly Plan (365 Days)',
+};
+
+function normalizeBillingCycle(raw: unknown): 'monthly' | 'half_yearly' | 'yearly' {
+  return typeof raw === 'string' && VALID_BILLING_CYCLES.has(raw)
+    ? (raw as 'monthly' | 'half_yearly' | 'yearly')
+    : 'yearly';
+}
+
+function sanitizeMoney(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(10_000_000, Math.round(n * 100) / 100);
+}
+
+function readSubscriptionBilling(): SubscriptionBillingConfig {
+  try {
+    const row = db
+      .prepare("SELECT value FROM system_config WHERE key = 'subscription_billing'")
+      .get() as { value?: string } | undefined;
+    if (!row?.value) {
+      return {
+        currency: 'INR',
+        monthly_fee: 0,
+        half_yearly_fee: 0,
+        yearly_fee: 0,
+        upi_id: '',
+        upi_payee_name: '',
+        qr_image_url: '',
+        payment_note: '',
+      };
+    }
+    const parsed = JSON.parse(row.value) as Partial<SubscriptionBillingConfig>;
+    return {
+      currency: parsed.currency === 'BDT' ? 'BDT' : 'INR',
+      monthly_fee: sanitizeMoney(parsed.monthly_fee),
+      half_yearly_fee: sanitizeMoney(parsed.half_yearly_fee),
+      yearly_fee: sanitizeMoney(parsed.yearly_fee),
+      upi_id: safeStr(parsed.upi_id, 120),
+      upi_payee_name: safeStr(parsed.upi_payee_name, 120),
+      qr_image_url: safeLogoUrl(parsed.qr_image_url),
+      payment_note: safeStr(parsed.payment_note, 400),
+    };
+  } catch {
+    return {
+      currency: 'INR',
+      monthly_fee: 0,
+      half_yearly_fee: 0,
+      yearly_fee: 0,
+      upi_id: '',
+      upi_payee_name: '',
+      qr_image_url: '',
+      payment_note: '',
+    };
+  }
+}
+
 export function registerSuperAdminRoutes(
   app: Express,
   helpers: {
@@ -56,6 +163,303 @@ export function registerSuperAdminRoutes(
   }
 ): void {
   const { checkPublicRateLimit, clearRateLimitKey, getClientIp } = helpers;
+
+  app.get('/api/public/owner-contact', (_req, res) => {
+    res.json(readOwnerContact());
+  });
+
+  app.put('/api/super-admin/owner-contact', requireAuth, requireRole('super_admin'), (req, res) => {
+    const name = safeStr(req.body?.name, 100);
+    const phone = safeStr(req.body?.phone, 40);
+    const whatsapp = safeStr(req.body?.whatsapp, 40);
+    const email = safeStr(req.body?.email, 120).toLowerCase();
+    const note = safeStr(req.body?.note, 300);
+
+    if (email && !isValidEmail(email)) {
+      res.status(400).json({ error: 'Please enter a valid contact email address.' });
+      return;
+    }
+    if (phone && phone.replace(/\D/g, '').length < 6) {
+      res.status(400).json({ error: 'Please enter a valid mobile number.' });
+      return;
+    }
+    if (whatsapp && whatsapp.replace(/\D/g, '').length < 6) {
+      res.status(400).json({ error: 'Please enter a valid WhatsApp number.' });
+      return;
+    }
+
+    const nextContact: OwnerContactInfo = { name, phone, whatsapp, email, note };
+    db.prepare(
+      "INSERT INTO system_config (key, value) VALUES ('owner_contact', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(nextContact));
+
+    res.json(nextContact);
+  });
+
+  app.get('/api/public/subscription-billing', (_req, res) => {
+    res.json(readSubscriptionBilling());
+  });
+
+  app.put('/api/super-admin/subscription-billing', requireAuth, requireRole('super_admin'), (req, res) => {
+    const currency: 'INR' | 'BDT' = req.body?.currency === 'BDT' ? 'BDT' : 'INR';
+    const monthly_fee = sanitizeMoney(req.body?.monthly_fee);
+    const half_yearly_fee = sanitizeMoney(req.body?.half_yearly_fee);
+    const yearly_fee = sanitizeMoney(req.body?.yearly_fee);
+    const upi_id = safeStr(req.body?.upi_id, 120);
+    const upi_payee_name = safeStr(req.body?.upi_payee_name, 120);
+    const qr_image_url =
+      req.body?.qr_image_url === '' ? '' : safeLogoUrl(req.body?.qr_image_url);
+    const payment_note = safeStr(req.body?.payment_note, 400);
+
+    if (upi_id && !/^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/.test(upi_id)) {
+      res.status(400).json({ error: 'Please enter a valid UPI ID (e.g. name@upi).' });
+      return;
+    }
+
+    const nextConfig: SubscriptionBillingConfig = {
+      currency,
+      monthly_fee,
+      half_yearly_fee,
+      yearly_fee,
+      upi_id,
+      upi_payee_name,
+      qr_image_url,
+      payment_note,
+    };
+
+    db.prepare(
+      "INSERT INTO system_config (key, value) VALUES ('subscription_billing', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(nextConfig));
+
+    res.json(nextConfig);
+  });
+
+  app.get('/api/subscription/my-payments', requireAuth, requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const schoolId = req.authUser!.school_id;
+    const school = getSchoolById(schoolId);
+    const billing = readSubscriptionBilling();
+    const payments = db
+      .prepare('SELECT * FROM subscription_payment_requests WHERE school_id = ? ORDER BY id DESC LIMIT 30')
+      .all(schoolId);
+
+    res.json({
+      school_id: schoolId,
+      school_name: school?.school_name || '',
+      subscription_plan: school?.subscription_plan === 'trial' ? 'trial' : 'paid',
+      subscription_fee: Number(school?.subscription_fee) || 0,
+      billing_cycle: normalizeBillingCycle(school?.billing_cycle),
+      expiry_date: school?.expiry_date || '',
+      billing,
+      payments,
+    });
+  });
+
+  app.post('/api/subscription/payments', requireAuth, requireRole('admin'), (req: AuthenticatedRequest, res) => {
+    const schoolId = req.authUser!.school_id;
+    const school = getSchoolById(schoolId);
+    if (!school) {
+      res.status(404).json({ error: 'School not found.' });
+      return;
+    }
+
+    const billing = readSubscriptionBilling();
+    const billingCycle = normalizeBillingCycle(req.body?.billing_cycle);
+    const schoolCustomFee = sanitizeMoney(school.subscription_fee);
+    const globalPlanFee =
+      billingCycle === 'monthly'
+        ? billing.monthly_fee
+        : billingCycle === 'half_yearly'
+        ? billing.half_yearly_fee
+        : billing.yearly_fee;
+
+    const requestedAmount = sanitizeMoney(req.body?.amount);
+    const expectedAmount =
+      schoolCustomFee > 0 && billingCycle === normalizeBillingCycle(school.billing_cycle)
+        ? schoolCustomFee
+        : globalPlanFee > 0
+        ? globalPlanFee
+        : requestedAmount;
+    const finalAmount = expectedAmount > 0 ? expectedAmount : requestedAmount;
+
+    const transactionRef = safeStr(req.body?.transaction_ref, 80);
+    const payerNote = safeStr(req.body?.payer_note, 250);
+
+    if (finalAmount <= 0) {
+      res.status(400).json({ error: 'Please enter a valid payment amount greater than 0.' });
+      return;
+    }
+    if (transactionRef.length < 4) {
+      res.status(400).json({ error: 'Please enter a valid UTR / Transaction ID (minimum 4 characters).' });
+      return;
+    }
+
+    const dup = db
+      .prepare(
+        "SELECT id FROM subscription_payment_requests WHERE school_id = ? AND LOWER(transaction_ref) = LOWER(?) AND status IN ('pending', 'approved') LIMIT 1"
+      )
+      .get(schoolId, transactionRef);
+    if (dup) {
+      res.status(409).json({ error: 'This transaction reference has already been submitted.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const daysRequested = CYCLE_DAYS[billingCycle];
+    const planLabel = CYCLE_LABELS[billingCycle];
+    const info = db
+      .prepare(
+        `INSERT INTO subscription_payment_requests (
+          school_id, school_name, plan_label, billing_cycle, days_requested, amount, transaction_ref, payer_note, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      )
+      .run(
+        schoolId,
+        school.school_name || schoolId,
+        planLabel,
+        billingCycle,
+        daysRequested,
+        finalAmount,
+        transactionRef,
+        payerNote,
+        now
+      );
+
+    const created = db
+      .prepare('SELECT * FROM subscription_payment_requests WHERE id = ?')
+      .get(info.lastInsertRowid);
+    res.status(201).json(created);
+  });
+
+  app.get('/api/super-admin/subscription-payments', requireAuth, requireRole('super_admin'), (_req, res) => {
+    const payments = db
+      .prepare(
+        `SELECT * FROM subscription_payment_requests
+         ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, id DESC
+         LIMIT 200`
+      )
+      .all() as Array<{ status: string; amount: number }>;
+
+    let pendingCount = 0;
+    let approvedTotal = 0;
+    for (const p of payments) {
+      if (p.status === 'pending') pendingCount += 1;
+      if (p.status === 'approved') approvedTotal += Number(p.amount) || 0;
+    }
+
+    res.json({
+      payments,
+      pendingCount,
+      approvedTotal,
+      billing: readSubscriptionBilling(),
+    });
+  });
+
+  app.post(
+    '/api/super-admin/subscription-payments/:id/review',
+    requireAuth,
+    requireRole('super_admin'),
+    (req: AuthenticatedRequest, res) => {
+      const paymentId = Number(req.params.id);
+      if (!Number.isInteger(paymentId) || paymentId <= 0) {
+        res.status(400).json({ error: 'Invalid payment request ID.' });
+        return;
+      }
+
+      const action = safeStr(req.body?.action, 20);
+      if (action !== 'approve' && action !== 'reject') {
+        res.status(400).json({ error: 'Action must be approve or reject.' });
+        return;
+      }
+      const adminNote = safeStr(req.body?.admin_note, 250);
+      const reviewer = req.authUser?.code || 'superadmin';
+      const now = new Date().toISOString();
+
+      try {
+        const result = db.transaction(() => {
+          const payment = db
+            .prepare('SELECT * FROM subscription_payment_requests WHERE id = ?')
+            .get(paymentId) as
+            | {
+                id: number;
+                school_id: string;
+                days_requested: number;
+                status: string;
+                billing_cycle: string;
+                amount: number;
+              }
+            | undefined;
+
+          if (!payment) {
+            return { error: 'Payment request not found.', status: 404 as const };
+          }
+          if (payment.status !== 'pending') {
+            return { error: `This payment request is already ${payment.status}.`, status: 409 as const };
+          }
+
+          if (action === 'reject') {
+            db.prepare(
+              `UPDATE subscription_payment_requests
+               SET status = 'rejected', admin_note = ?, reviewed_by = ?, reviewed_at = ?
+               WHERE id = ? AND status = 'pending'`
+            ).run(adminNote, reviewer, now, paymentId);
+            return {
+              status: 200 as const,
+              payment: db.prepare('SELECT * FROM subscription_payment_requests WHERE id = ?').get(paymentId),
+            };
+          }
+
+          const school = getSchoolById(payment.school_id);
+          if (!school) {
+            return { error: 'School not found.', status: 404 as const };
+          }
+
+          const rawDays = Number(req.body?.days);
+          const days = Number.isFinite(rawDays) && rawDays > 0
+            ? Math.min(3650, Math.max(1, Math.round(rawDays)))
+            : Math.min(3650, Math.max(1, Math.round(Number(payment.days_requested) || 365)));
+
+          const today = now.slice(0, 10);
+          const existingExpiry =
+            school.expiry_date && /^\d{4}-\d{2}-\d{2}$/.test(school.expiry_date)
+              ? school.expiry_date
+              : '';
+          const baseDate = existingExpiry && existingExpiry >= today ? existingExpiry : today;
+          const nextExpiryDate = new Date(
+            new Date(`${baseDate}T00:00:00Z`).getTime() + days * 24 * 60 * 60 * 1000
+          )
+            .toISOString()
+            .slice(0, 10);
+
+          db.prepare(
+            `UPDATE schools
+             SET subscription_status = 'Active', subscription_plan = 'paid',
+                 billing_cycle = ?, expiry_date = ?, updated_at = ?
+             WHERE school_id = ?`
+          ).run(normalizeBillingCycle(payment.billing_cycle), nextExpiryDate, now, school.school_id);
+
+          db.prepare(
+            `UPDATE subscription_payment_requests
+             SET status = 'approved', admin_note = ?, reviewed_by = ?, reviewed_at = ?
+             WHERE id = ? AND status = 'pending'`
+          ).run(adminNote, reviewer, now, paymentId);
+
+          return {
+            status: 200 as const,
+            payment: db.prepare('SELECT * FROM subscription_payment_requests WHERE id = ?').get(paymentId),
+            school_expiry_date: nextExpiryDate,
+          };
+        })();
+
+        if ('error' in result) {
+          res.status(result.status).json({ error: result.error });
+          return;
+        }
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to process payment.' });
+      }
+    }
+  );
 
   app.get('/api/super-admin/status', (_req, res) => {
     const envPass = getEnvSuperAdminPasscode();
@@ -302,6 +706,8 @@ export function registerSuperAdminRoutes(
       req.body?.subscription_status === 'Inactive' ? 'Inactive' : 'Active';
     const subscriptionPlan: 'paid' | 'trial' =
       req.body?.subscription_plan === 'trial' ? 'trial' : 'paid';
+    const subscriptionFee = sanitizeMoney(req.body?.subscription_fee);
+    const billingCycle = normalizeBillingCycle(req.body?.billing_cycle);
     const defaultTrialExpiry = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const expiryDate =
       safeStr(req.body?.expiry_date, 20) || (subscriptionPlan === 'trial' ? defaultTrialExpiry : '');
@@ -349,8 +755,8 @@ export function registerSuperAdminRoutes(
             principal_name, registration_no, headmaster_signature_url, upi_id, upi_payee_name,
             payment_qr_url, admission_fee_amount, admission_fee_note, online_admission_enabled,
             online_admission_closed_note, subscription_status, subscription_plan, trial_started_at,
-            expiry_date, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', '', 0, '', 1, '', ?, ?, ?, ?, ?, ?)
+            subscription_fee, billing_cycle, expiry_date, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', '', 0, '', 1, '', ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
           rawSchoolId,
           schoolName,
@@ -363,6 +769,8 @@ export function registerSuperAdminRoutes(
           subscriptionStatus,
           subscriptionPlan,
           subscriptionPlan === 'trial' ? now.slice(0, 10) : '',
+          subscriptionFee,
+          billingCycle,
           expiryDate,
           now,
           now
@@ -434,6 +842,14 @@ export function registerSuperAdminRoutes(
         : existing.subscription_plan === 'trial'
         ? 'trial'
         : 'paid';
+    const subscriptionFee =
+      req.body?.subscription_fee !== undefined
+        ? sanitizeMoney(req.body.subscription_fee)
+        : sanitizeMoney(existing.subscription_fee);
+    const billingCycle =
+      req.body?.billing_cycle !== undefined
+        ? normalizeBillingCycle(req.body.billing_cycle)
+        : normalizeBillingCycle(existing.billing_cycle);
     const expiryDate =
       req.body?.expiry_date !== undefined ? safeStr(req.body.expiry_date, 20) : existing.expiry_date;
 
@@ -454,7 +870,8 @@ export function registerSuperAdminRoutes(
     db.prepare(`
       UPDATE schools
       SET school_name = ?, address = ?, phone = ?, email = ?, academic_session = ?,
-          principal_name = ?, logo_url = ?, subscription_status = ?, subscription_plan = ?, expiry_date = ?, updated_at = ?
+          principal_name = ?, logo_url = ?, subscription_status = ?, subscription_plan = ?,
+          subscription_fee = ?, billing_cycle = ?, expiry_date = ?, updated_at = ?
       WHERE school_id = ?
     `).run(
       schoolName,
@@ -466,6 +883,8 @@ export function registerSuperAdminRoutes(
       logoUrl,
       subscriptionStatus,
       subscriptionPlan,
+      subscriptionFee,
+      billingCycle,
       expiryDate,
       now,
       existing.school_id
@@ -511,33 +930,78 @@ export function registerSuperAdminRoutes(
       }
 
       const rawAction = safeStr(req.body?.action, 30);
-      const rawDays = Number(req.body?.days);
-      const days = Number.isFinite(rawDays)
-        ? Math.min(3650, Math.max(1, Math.round(rawDays)))
-        : rawAction === 'extend_trial'
-        ? 15
-        : 365;
+      const allowedActions = new Set([
+        'approve_paid',
+        'extend_trial',
+        'extend_days',
+        'reduce_days',
+        'set_expiry',
+      ]);
+      if (rawAction && !allowedActions.has(rawAction)) {
+        res.status(400).json({ error: 'Invalid validity adjustment action.' });
+        return;
+      }
+
+      const isValidCalendarDate = (dateStr: string): boolean => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+        const parsed = new Date(`${dateStr}T00:00:00Z`);
+        return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === dateStr;
+      };
 
       const today = new Date().toISOString().slice(0, 10);
       const existingExpiry =
-        existing.expiry_date && /^\d{4}-\d{2}-\d{2}$/.test(existing.expiry_date)
+        existing.expiry_date && isValidCalendarDate(existing.expiry_date)
           ? existing.expiry_date
           : '';
-      const baseDate = existingExpiry && existingExpiry >= today ? existingExpiry : today;
-      const nextExpiryDate = new Date(
-        new Date(`${baseDate}T00:00:00Z`).getTime() + days * 24 * 60 * 60 * 1000
-      )
-        .toISOString()
-        .slice(0, 10);
 
-      const nextPlan: 'paid' | 'trial' =
-        rawAction === 'extend_trial' ? 'trial' : 'paid';
+      let nextExpiryDate = '';
+      let nextPlan: 'paid' | 'trial' = existing.subscription_plan === 'trial' ? 'trial' : 'paid';
+      let nextStatus: 'Active' | 'Inactive' = existing.subscription_status;
+
+      if (rawAction === 'set_expiry') {
+        const targetDate = safeStr(req.body?.expiry_date, 20);
+        if (!isValidCalendarDate(targetDate)) {
+          res.status(400).json({ error: 'Expiry date must be a valid YYYY-MM-DD date.' });
+          return;
+        }
+        nextExpiryDate = targetDate;
+      } else if (rawAction === 'reduce_days') {
+        const rawDays = Number(req.body?.days);
+        const days = Number.isFinite(rawDays)
+          ? Math.min(3650, Math.max(1, Math.round(rawDays)))
+          : 15;
+        const baseDate = existingExpiry || today;
+        nextExpiryDate = new Date(
+          new Date(`${baseDate}T00:00:00Z`).getTime() - days * 24 * 60 * 60 * 1000
+        )
+          .toISOString()
+          .slice(0, 10);
+      } else {
+        const rawDays = Number(req.body?.days);
+        const days = Number.isFinite(rawDays)
+          ? Math.min(3650, Math.max(1, Math.round(rawDays)))
+          : rawAction === 'extend_trial'
+          ? 15
+          : 365;
+        const baseDate = existingExpiry && existingExpiry >= today ? existingExpiry : today;
+        nextExpiryDate = new Date(
+          new Date(`${baseDate}T00:00:00Z`).getTime() + days * 24 * 60 * 60 * 1000
+        )
+          .toISOString()
+          .slice(0, 10);
+        nextStatus = 'Active';
+        if (rawAction === 'approve_paid') {
+          nextPlan = 'paid';
+        } else if (rawAction === 'extend_trial') {
+          nextPlan = 'trial';
+        }
+      }
 
       db.prepare(
         `UPDATE schools
-         SET subscription_status = 'Active', subscription_plan = ?, expiry_date = ?, updated_at = ?
+         SET subscription_status = ?, subscription_plan = ?, expiry_date = ?, updated_at = ?
          WHERE school_id = ?`
-      ).run(nextPlan, nextExpiryDate, new Date().toISOString(), existing.school_id);
+      ).run(nextStatus, nextPlan, nextExpiryDate, new Date().toISOString(), existing.school_id);
 
       res.json(getSchoolById(existing.school_id));
     }

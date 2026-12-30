@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Cloud,
   CloudDownload,
@@ -111,6 +111,21 @@ function formatErrorMessage(err: unknown, lang: Language): string {
       'Daily cloud quota reached. It resets tomorrow (midnight Pacific).'
     );
   }
+  if (raw.includes('unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return t(
+      lang,
+      `এই ডোমেইনটি (${host}) Firebase Authentication-এ অনুমোদিত নয়। Firebase Console → Authentication → Settings → Authorized domains-এ গিয়ে "${host}" যোগ করুন।`,
+      `This domain (${host}) is not authorized for Firebase sign-in. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`
+    );
+  }
+  if (raw.includes('popup-blocked')) {
+    return t(
+      lang,
+      'ব্রাউজার পপআপ ব্লক করেছে। দয়া করে পপআপ Allow করে আবার চেষ্টা করুন।',
+      'Sign-in popup was blocked by the browser. Please allow popups and try again.'
+    );
+  }
   if (raw.includes('popup-closed-by-user')) {
     return t(lang, 'গুগল লগইন পপআপ বন্ধ করা হয়েছে।', 'Google sign-in popup was closed.');
   }
@@ -124,6 +139,23 @@ function formatErrorMessage(err: unknown, lang: Language): string {
   return raw.length > 180
     ? t(lang, 'ক্লাউড অপারেশন সম্পন্ন করা যায়নি।', 'Cloud operation failed.')
     : raw;
+}
+
+type BackupFrequency = 'manual' | '30s' | '15m' | 'daily' | 'weekly';
+
+function getBackupIntervalMs(freq: BackupFrequency): number {
+  switch (freq) {
+    case '30s':
+      return 30 * 1000;
+    case '15m':
+      return 15 * 60 * 1000;
+    case 'daily':
+      return 24 * 60 * 60 * 1000;
+    case 'weekly':
+      return 7 * 24 * 60 * 60 * 1000;
+    default:
+      return 0;
+  }
 }
 
 export default function CloudDatabasePanel({
@@ -140,14 +172,21 @@ export default function CloudDatabasePanel({
   const [busy, setBusy] = useState<'signin' | 'backup' | 'restore' | 'delete' | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<CloudBackupItem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<CloudBackupItem | null>(null);
-  const [frequency, setFrequency] = useState<'manual' | 'daily' | 'weekly'>(
+  const [frequency, setFrequency] = useState<BackupFrequency>(
     settings.cloud_backup_frequency || 'manual'
   );
   const [lastBackupAt, setLastBackupAt] = useState<string>(settings.last_cloud_backup_at || '');
   const [autoBackupEnabled, setAutoBackupEnabled] = useState<boolean>(Boolean(settings.auto_cloud_backup));
-  const [autoTriggered, setAutoTriggered] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
+  const [autoPausedReason, setAutoPausedReason] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const backupInFlightRef = useRef(false);
+  const lastBackupAtRef = useRef(lastBackupAt);
+  const backupFnRef = useRef<(silent?: boolean) => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    lastBackupAtRef.current = lastBackupAt;
+  }, [lastBackupAt]);
 
   useEffect(() => {
     setFrequency(settings.cloud_backup_frequency || 'manual');
@@ -156,20 +195,21 @@ export default function CloudDatabasePanel({
   }, [settings.cloud_backup_frequency, settings.last_cloud_backup_at, settings.auto_cloud_backup]);
 
   const isBackupOverdue = (() => {
-    if (frequency === 'manual') return false;
+    const limitMs = getBackupIntervalMs(frequency);
+    if (!limitMs) return false;
     if (!lastBackupAt) return true;
     const elapsedMs = Date.now() - new Date(lastBackupAt).getTime();
     if (Number.isNaN(elapsedMs)) return true;
-    const limitMs = frequency === 'daily' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
     return elapsedMs >= limitMs;
   })();
 
   const handleScheduleChange = async (
-    nextFreq: 'manual' | 'daily' | 'weekly',
+    nextFreq: BackupFrequency,
     nextAuto = autoBackupEnabled
   ) => {
     setFrequency(nextFreq);
     setAutoBackupEnabled(nextAuto);
+    setAutoPausedReason('');
     setSavingSchedule(true);
     try {
       await apiFetch('/api/cloud/schedule', {
@@ -264,10 +304,13 @@ export default function CloudDatabasePanel({
     }
   };
 
-  const handleBackupToCloud = async () => {
-    if (!fbUser?.uid) return;
-    setBusy('backup');
-    setMessage(null);
+  const handleBackupToCloud = async (silent = false) => {
+    if (!fbUser?.uid || backupInFlightRef.current) return;
+    backupInFlightRef.current = true;
+    if (!silent) {
+      setBusy('backup');
+      setMessage(null);
+    }
     try {
       const exportData = await apiFetch<{
         school_id: string;
@@ -389,40 +432,69 @@ export default function CloudDatabasePanel({
 
       const completedAt = new Date().toISOString();
       setLastBackupAt(completedAt);
+      lastBackupAtRef.current = completedAt;
       apiFetch('/api/cloud/schedule', {
         method: 'PUT',
         body: JSON.stringify({ last_cloud_backup_at: completedAt }),
       }).catch(() => {});
 
-      setLabel('');
-      setMessage({
-        type: 'success',
-        text: t(
-          lang,
-          `ক্লাউড ব্যাকআপ সম্পন্ন হয়েছে (${totalRecords} টি রেকর্ড সংরক্ষিত)।`,
-          `Cloud backup completed (${totalRecords} records saved securely).`
-        ),
-      });
+      if (!silent) {
+        setLabel('');
+        setMessage({
+          type: 'success',
+          text: t(
+            lang,
+            `ক্লাউড ব্যাকআপ সম্পন্ন হয়েছে (${totalRecords} টি রেকর্ড সংরক্ষিত)।`,
+            `Cloud backup completed (${totalRecords} records saved securely).`
+          ),
+        });
+      }
       await loadBackups();
     } catch (error) {
-      setMessage({ type: 'error', text: formatErrorMessage(error, lang) });
+      const rawErr = error instanceof Error ? error.message : String(error || '');
+      const formatted = formatErrorMessage(error, lang);
+      if (
+        rawErr.includes('Quota exceeded') ||
+        rawErr.includes('permission-denied') ||
+        rawErr.includes('Missing or insufficient permissions')
+      ) {
+        setAutoPausedReason(formatted);
+      }
+      setMessage({ type: 'error', text: formatted });
       try {
         handleFirestoreError(error, OperationType.WRITE, `users/${fbUser.uid}/schools/${schoolId}/backups`);
       } catch {
         // Already surfaced cleanly to UI
       }
     } finally {
-      setBusy(null);
+      backupInFlightRef.current = false;
+      if (!silent) setBusy(null);
     }
   };
 
+  backupFnRef.current = handleBackupToCloud;
+
   useEffect(() => {
-    if (!authReady || !fbUser?.uid || !autoBackupEnabled || !isBackupOverdue || loading || busy !== null || autoTriggered) {
+    const intervalMs = getBackupIntervalMs(frequency);
+    if (!authReady || !fbUser?.uid || !autoBackupEnabled || !intervalMs || autoPausedReason) {
       return;
     }
-    setAutoTriggered(true);
-    void handleBackupToCloud();
-  }, [authReady, fbUser?.uid, autoBackupEnabled, isBackupOverdue, loading, busy, autoTriggered]);
+
+    const maybeRunAutoBackup = () => {
+      if (backupInFlightRef.current) return;
+      const lastStr = lastBackupAtRef.current;
+      const lastMs = lastStr ? new Date(lastStr).getTime() : 0;
+      const elapsed = lastMs && !Number.isNaN(lastMs) ? Date.now() - lastMs : intervalMs;
+      if (elapsed >= intervalMs) {
+        void backupFnRef.current(true);
+      }
+    };
+
+    maybeRunAutoBackup();
+    const tickMs = Math.min(intervalMs, 15000);
+    const timer = window.setInterval(maybeRunAutoBackup, tickMs);
+    return () => window.clearInterval(timer);
+  }, [authReady, fbUser?.uid, autoBackupEnabled, frequency, autoPausedReason]);
 
   const handleRestoreBackup = async (item: CloudBackupItem) => {
     if (!fbUser?.uid) return;
@@ -621,10 +693,12 @@ export default function CloudDatabasePanel({
               <select
                 value={frequency}
                 disabled={savingSchedule}
-                onChange={(e) => void handleScheduleChange(e.target.value as 'manual' | 'daily' | 'weekly')}
+                onChange={(e) => void handleScheduleChange(e.target.value as BackupFrequency)}
                 className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
                 <option value="manual">{t(lang, 'ম্যানুয়াল ব্যাকআপ', 'Manual Only')}</option>
+                <option value="30s">{t(lang, 'প্রতি ৩০ সেকেন্ড', 'Every 30 Seconds')}</option>
+                <option value="15m">{t(lang, 'প্রতি ১৫ মিনিট', 'Every 15 Minutes')}</option>
                 <option value="daily">{t(lang, 'প্রতিদিন', 'Daily')}</option>
                 <option value="weekly">{t(lang, 'সাপ্তাহিক', 'Weekly')}</option>
               </select>
@@ -640,13 +714,10 @@ export default function CloudDatabasePanel({
                   <span>{t(lang, 'অটো ব্যাকআপ', 'Auto-Backup')}</span>
                 </label>
               )}
-              {isBackupOverdue && busy === null && !autoTriggered && autoBackupEnabled && (
+              {isBackupOverdue && busy === null && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setAutoTriggered(true);
-                    void handleBackupToCloud();
-                  }}
+                  onClick={() => void handleBackupToCloud(false)}
                   className="px-2.5 py-1.5 rounded-lg bg-amber-700 text-white text-[11px] font-semibold cursor-pointer"
                 >
                   {t(lang, 'এখনই নিন', 'Run Now')}
@@ -654,6 +725,35 @@ export default function CloudDatabasePanel({
               )}
             </div>
           </div>
+
+          {(frequency === '30s' || frequency === '15m') && (
+            <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              {frequency === '30s'
+                ? t(
+                    lang,
+                    'নোট: প্রতি ৩০ সেকেন্ডের অটো ব্যাকআপ শুধুমাত্র এই প্যানেল খোলা থাকলে চলবে এবং ফ্রি Firebase কোটা দ্রুত শেষ হতে পারে। নিয়মিত ব্যবহারের জন্য ১৫ মিনিট বা প্রতিদিন বেছে নেওয়া ভালো।',
+                    'Note: 30-second auto-backup runs while this panel stays open and can consume daily Firestore free-tier write quota quickly. Consider 15 minutes or daily for regular use.'
+                  )
+                : t(
+                    lang,
+                    'নোট: প্রতি ১৫ মিনিটের অটো ব্যাকআপ এই প্যানেল খোলা থাকা অবস্থায় স্বয়ংক্রিয়ভাবে চলবে।',
+                    'Note: 15-minute auto-backup runs automatically while this panel remains open.'
+                  )}
+            </p>
+          )}
+
+          {autoPausedReason && (
+            <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <span>{t(lang, 'অটো ব্যাকআপ সাময়িক বন্ধ:', 'Auto-backup paused:')} {autoPausedReason}</span>
+              <button
+                type="button"
+                onClick={() => setAutoPausedReason('')}
+                className="font-semibold underline cursor-pointer"
+              >
+                {t(lang, 'পুনরায় চালু', 'Resume')}
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2.5">
             <input
@@ -671,7 +771,7 @@ export default function CloudDatabasePanel({
             <button
               type="button"
               disabled={busy !== null}
-              onClick={handleBackupToCloud}
+              onClick={() => void handleBackupToCloud(false)}
               className="px-4 py-2 text-xs font-semibold bg-sky-700 text-white rounded-lg hover:bg-sky-800 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 shrink-0"
             >
               <CloudUpload className="w-4 h-4" />

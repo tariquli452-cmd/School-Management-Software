@@ -96,12 +96,42 @@ export interface SchoolSettings {
   subscription_status?: 'Active' | 'Inactive';
   subscription_plan?: 'paid' | 'trial';
   trial_started_at?: string;
+  subscription_fee?: number;
+  billing_cycle?: 'monthly' | 'half_yearly' | 'yearly';
   expiry_date?: string;
   design_config?: DocumentDesignConfig;
-  cloud_backup_frequency?: 'manual' | 'daily' | 'weekly';
+  cloud_backup_frequency?: 'manual' | '30s' | '15m' | 'daily' | 'weekly';
   last_cloud_backup_at?: string;
   auto_cloud_backup?: number;
   updated_at?: string;
+}
+
+export interface SubscriptionBillingConfig {
+  currency: 'INR' | 'BDT';
+  monthly_fee: number;
+  half_yearly_fee: number;
+  yearly_fee: number;
+  upi_id: string;
+  upi_payee_name: string;
+  qr_image_url: string;
+  payment_note: string;
+}
+
+export interface SubscriptionPaymentRequest {
+  id: number;
+  school_id: string;
+  school_name: string;
+  plan_label: string;
+  billing_cycle: 'monthly' | 'half_yearly' | 'yearly';
+  days_requested: number;
+  amount: number;
+  transaction_ref: string;
+  payer_note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  admin_note: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  created_at: string;
 }
 
 export interface Student {
