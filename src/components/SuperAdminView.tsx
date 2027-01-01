@@ -155,6 +155,9 @@ export default function SuperAdminView({
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [usesEnvPasscode, setUsesEnvPasscode] = useState(false);
+  const [envUsernameSet, setEnvUsernameSet] = useState(false);
+  const [hasDbAccount, setHasDbAccount] = useState(true);
+  const [syncBlocked, setSyncBlocked] = useState(false);
 
   // Auth form state
   const [identifier, setIdentifier] = useState('');
@@ -251,6 +254,9 @@ export default function SuperAdminView({
         if (data) {
           setConfigured(Boolean(data.configured));
           setUsesEnvPasscode(Boolean(data.usesEnvPasscode));
+          setEnvUsernameSet(Boolean(data.envUsernameSet));
+          setHasDbAccount(data.hasDbAccount !== false);
+          setSyncBlocked(Boolean(data.syncBlocked));
         }
       })
       .catch(() => {})
@@ -742,6 +748,30 @@ export default function SuperAdminView({
             </form>
           ) : (
             <form onSubmit={handleLogin} className="space-y-4">
+              {syncBlocked && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-950/60 border border-amber-700/70 text-xs text-amber-200 leading-relaxed">
+                  {t(
+                    lang,
+                    'ডাটাবেস সাময়িকভাবে কানেক্ট হচ্ছে না। আপনার DATABASE_URL (Supabase Session Pooler) যাচাই করে সার্ভার রিস্টার্ট করুন।',
+                    'Database is temporarily unreachable. Verify DATABASE_URL (Supabase Session Pooler) and restart the server.'
+                  )}
+                </div>
+              )}
+              {!syncBlocked && usesEnvPasscode && !hasDbAccount && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-indigo-950/60 border border-indigo-700/70 text-xs text-indigo-100 leading-relaxed">
+                  {envUsernameSet
+                    ? t(
+                        lang,
+                        'সার্ভারে এনভায়রনমেন্ট লগইন চালু আছে। আপনার সেট করা SUPER_ADMIN_USERNAME ও SUPER_ADMIN_PASSWORD (বা SUPER_ADMIN_PASSCODE) দিয়ে লগইন করুন।',
+                        'Environment login mode is active. Sign in with your configured SUPER_ADMIN_USERNAME and SUPER_ADMIN_PASSWORD (or SUPER_ADMIN_PASSCODE).'
+                      )
+                    : t(
+                        lang,
+                        'সার্ভারে এনভায়রনমেন্ট লগইন চালু আছে। Username ঘরে "superadmin" এবং Password ঘরে হুবহু SUPER_ADMIN_PASSCODE বা SUPER_ADMIN_PASSWORD-এর মান দিন।',
+                        'Environment login mode is active. Use Username "superadmin" and the exact SUPER_ADMIN_PASSCODE or SUPER_ADMIN_PASSWORD value from your environment secrets.'
+                      )}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
                   {t(lang, 'ইউজারনেম বা ইমেইল', 'Username or Email')}

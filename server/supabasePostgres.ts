@@ -71,6 +71,110 @@ function getDatabaseUrl(): string {
   return raw.trim();
 }
 
+function stripOuterQuotes(value: string): string {
+  let out = value.trim();
+  if (
+    (out.startsWith('"') && out.endsWith('"') && out.length >= 2) ||
+    (out.startsWith("'") && out.endsWith("'") && out.length >= 2)
+  ) {
+    out = out.slice(1, -1).trim();
+  }
+  return out;
+}
+
+export function normalizeDatabaseUrl(
+  raw: string
+): { ok: true; url: string } | { ok: false; reason: string } {
+  let candidate = stripOuterQuotes(raw);
+  if (!candidate) {
+    return { ok: true, url: '' };
+  }
+
+  // Handle accidental copy-paste of "DATABASE_URL=postgresql://..."
+  if (/^(?:DATABASE_URL|SUPABASE_DB_URL)\s*=/i.test(candidate)) {
+    candidate = stripOuterQuotes(candidate.replace(/^(?:DATABASE_URL|SUPABASE_DB_URL)\s*=/i, ''));
+  }
+  if (!candidate) {
+    return { ok: true, url: '' };
+  }
+
+  if (/^https?:\/\//i.test(candidate)) {
+    return {
+      ok: false,
+      reason:
+        'DATABASE_URL must be the postgresql:// Session Pooler URI (port 5432), not an https:// Project URL.',
+    };
+  }
+
+  if (!/^postgres(?:ql)?:\/\//i.test(candidate)) {
+    return {
+      ok: false,
+      reason:
+        'DATABASE_URL must start with postgresql:// or postgres:// (copy the Supabase Session Pooler URI, port 5432).',
+    };
+  }
+
+  // Recover URLs whose password contains unencoded special chars (@, #, ?, /, :, %, etc.)
+  // Must run BEFORE new URL(), which can silently treat '#' or '?' as fragment/query.
+  const match = candidate.match(
+    /^(postgres(?:ql)?:\/\/)([^:/?#\s]+):(.+)@([^/@?#\s]+(?::\d+)?(?:[/?#].*)?)$/i
+  );
+  if (match) {
+    const [, scheme, user, rawPass, rest] = match;
+    let decodedPass = rawPass;
+    try {
+      decodedPass = decodeURIComponent(rawPass);
+    } catch {
+      decodedPass = rawPass;
+    }
+    if (/^\[YOUR[-_ ]?PASSWORD\]$/i.test(decodedPass)) {
+      return {
+        ok: false,
+        reason: 'Replace [YOUR-PASSWORD] in DATABASE_URL with your real Supabase database password.',
+      };
+    }
+    if (/[@#?/\s:]/.test(rawPass)) {
+      const rebuilt = `${scheme}${user}:${encodeURIComponent(decodedPass)}@${rest}`;
+      try {
+        const parsed = new URL(rebuilt);
+        if (parsed.hostname) {
+          return { ok: true, url: rebuilt };
+        }
+      } catch {
+        // Fall through to standard parser error
+      }
+    }
+  }
+
+  // Fast path: already a valid URL
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.hostname) {
+      let decodedPwd = parsed.password;
+      try {
+        decodedPwd = decodeURIComponent(parsed.password);
+      } catch {
+        decodedPwd = parsed.password;
+      }
+      if (/^\[YOUR[-_ ]?PASSWORD\]$/i.test(decodedPwd)) {
+        return {
+          ok: false,
+          reason: 'Replace [YOUR-PASSWORD] in DATABASE_URL with your real Supabase database password.',
+        };
+      }
+      return { ok: true, url: candidate };
+    }
+  } catch {
+    // Fall through to clear error
+  }
+
+  return {
+    ok: false,
+    reason:
+      'DATABASE_URL is not a valid PostgreSQL URI. Copy the Supabase Session Pooler URI (port 5432) and remove extra spaces, quotes, or [ ] brackets.',
+  };
+}
+
 function isLocalConnection(connStr: string): boolean {
   try {
     const parsed = new URL(connStr);
@@ -314,7 +418,25 @@ async function runSyncChangedTables(forceAll = false): Promise<boolean> {
 }
 
 export async function initSupabasePostgres(): Promise<void> {
-  const url = getDatabaseUrl();
+  const rawUrl = getDatabaseUrl();
+  if (!rawUrl) {
+    configured = false;
+    connected = false;
+    hydrationFailed = false;
+    console.log('[Database] DATABASE_URL not set; using local SQLite mode.');
+    return;
+  }
+
+  const normalized = normalizeDatabaseUrl(rawUrl);
+  if (!normalized.ok) {
+    configured = true;
+    connected = false;
+    hydrationFailed = true;
+    lastError = normalized.reason;
+    console.error('[Supabase Postgres] Startup connection failed:', lastError);
+    return;
+  }
+  const url = normalized.url;
   if (!url) {
     configured = false;
     connected = false;
@@ -365,6 +487,10 @@ export async function initSupabasePostgres(): Promise<void> {
       return;
     } catch (err) {
       lastErr = err;
+      const errMsg = safeErrorMessage(err);
+      if (/invalid url/i.test(errMsg)) {
+        break;
+      }
       if (attempt < retryDelays.length) {
         await sleep(retryDelays[attempt]);
       }

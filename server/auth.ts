@@ -68,14 +68,24 @@ function computePasswordFingerprint(value: string): string {
   return crypto.createHash('sha256').update(value || 'unset').digest('hex').slice(0, 16);
 }
 
+export function getEnvSuperAdminPasscode(): string {
+  const raw = process.env.SUPER_ADMIN_PASSWORD || process.env.SUPER_ADMIN_PASSCODE || '';
+  return raw.trim();
+}
+
+export function getEnvSuperAdminUsername(): string {
+  return (process.env.SUPER_ADMIN_USERNAME || '').trim();
+}
+
 export function getUserPasswordVersion(user: Pick<AuthSessionUser, 'role' | 'id' | 'school_id'>): string | null {
   if (user.role === 'super_admin') {
-    const envPass = process.env.SUPER_ADMIN_PASSCODE ? process.env.SUPER_ADMIN_PASSCODE.trim() : '';
+    const envPass = getEnvSuperAdminPasscode();
+    const envUser = getEnvSuperAdminUsername().toLowerCase();
     const row = db
       .prepare('SELECT password_hash FROM super_admin_credentials WHERE id = 1')
       .get() as { password_hash: string } | undefined;
     if (!envPass && !row) return null;
-    return computePasswordFingerprint(`super|${envPass}|${row?.password_hash || ''}`);
+    return computePasswordFingerprint(`super|${envUser}|${envPass}|${row?.password_hash || ''}`);
   }
   if (user.role === 'admin') {
     const schoolId = normalizeSchoolId(user.school_id);

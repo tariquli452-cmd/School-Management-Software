@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type { Express, Request } from 'express';
 import {
   SUPER_ADMIN_SCHOOL_ID,
+  getEnvSuperAdminPasscode,
+  getEnvSuperAdminUsername,
   hashPassword,
   requireAuth,
   requireRole,
@@ -48,10 +50,6 @@ function safeLogoUrl(val: unknown): string {
     return trimmed.slice(0, 500);
   }
   return '';
-}
-
-function getEnvSuperAdminPasscode(): string {
-  return process.env.SUPER_ADMIN_PASSCODE ? process.env.SUPER_ADMIN_PASSCODE.trim() : '';
 }
 
 export interface OwnerContactInfo {
@@ -498,10 +496,13 @@ export function registerSuperAdminRoutes(
 
   app.get('/api/super-admin/status', (_req, res) => {
     const envPass = getEnvSuperAdminPasscode();
+    const envUserSet = Boolean(getEnvSuperAdminUsername());
     if (isSupabaseBootstrapBlocked()) {
       res.json({
         configured: true,
         usesEnvPasscode: Boolean(envPass),
+        envUsernameSet: envUserSet,
+        hasDbAccount: false,
         syncBlocked: true,
       });
       return;
@@ -512,6 +513,8 @@ export function registerSuperAdminRoutes(
     res.json({
       configured: Boolean(envPass || row),
       usesEnvPasscode: Boolean(envPass),
+      envUsernameSet: envUserSet,
+      hasDbAccount: Boolean(row),
     });
   });
 
@@ -594,6 +597,8 @@ export function registerSuperAdminRoutes(
     }
 
     const envPass = getEnvSuperAdminPasscode();
+    const envUserRaw = getEnvSuperAdminUsername();
+    const envUserLower = envUserRaw.toLowerCase();
     const row = db
       .prepare('SELECT id, username, email, display_name, password_hash FROM super_admin_credentials WHERE id = 1')
       .get() as
@@ -606,11 +611,11 @@ export function registerSuperAdminRoutes(
     }
 
     const normalizedId = identifier.toLowerCase();
-    const usernameMatch = row
-      ? row.username.toLowerCase() === normalizedId
-      : normalizedId === 'superadmin';
+    const defaultEnvUser = envUserLower || 'superadmin';
+    const envUserMatch = Boolean(envPass) && normalizedId === defaultEnvUser;
+    const dbUsernameMatch = Boolean(row) && row!.username.toLowerCase() === normalizedId;
     const emailMatch = Boolean(row?.email) && row!.email.toLowerCase() === normalizedId;
-    const idOk = usernameMatch || emailMatch;
+    const idOk = row ? dbUsernameMatch || emailMatch || envUserMatch : normalizedId === defaultEnvUser;
 
     const envOk = Boolean(envPass) && timingSafeEqualStr(password, envPass);
     const dbOk = Boolean(row?.password_hash) && verifyPassword(password, row!.password_hash);
@@ -624,7 +629,7 @@ export function registerSuperAdminRoutes(
       role: 'super_admin' as const,
       id: 1,
       school_id: SUPER_ADMIN_SCHOOL_ID,
-      code: emailMatch ? normalizedId : row?.username || 'superadmin',
+      code: emailMatch ? normalizedId : row?.username || envUserRaw || 'superadmin',
       name: row?.display_name || 'Platform Super Admin',
     };
     const token = signToken(user);
