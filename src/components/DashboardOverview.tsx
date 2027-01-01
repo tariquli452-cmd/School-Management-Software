@@ -313,36 +313,6 @@ export default function DashboardOverview({
             )}
           </div>
         </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          {user.role === 'admin' && (
-            <button
-              type="button"
-              onClick={() => onNavigate('admission')}
-              className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-            >
-              {t(lang, '+ নতুন শিক্ষার্থী ভর্তি', '+ New Admission')}
-            </button>
-          )}
-          {user.role === 'teacher' && (
-            <button
-              type="button"
-              onClick={() => onNavigate('marks')}
-              className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-            >
-              {t(lang, 'মার্কস এন্ট্রি করুন', 'Enter Marks')}
-            </button>
-          )}
-          {user.role === 'student' && (
-            <button
-              type="button"
-              onClick={() => onNavigate('marksheet')}
-              className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-            >
-              {t(lang, 'আমার মার্কশিট', 'My Marksheet')}
-            </button>
-          )}
-        </div>
       </div>
 
       {/* 4-Column Metric Strip */}

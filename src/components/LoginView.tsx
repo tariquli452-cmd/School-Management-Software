@@ -192,7 +192,7 @@ export default function LoginView({
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex items-center justify-center p-4 sm:p-8 lg:p-12">
       <main className="w-full max-w-[1220px] min-h-[660px] grid grid-cols-1 lg:grid-cols-[1.12fr_0.88fr] rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
         {/* Left Institutional Showcase Column */}
-        <section className="p-8 sm:p-12 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-200 bg-white">
+        <section className="p-8 sm:p-12 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-200 bg-[#cef0f1]">
           <div>
             <div className="flex items-center justify-between gap-4 mb-10">
               <div className="flex items-center gap-3 min-w-0">
@@ -233,7 +233,7 @@ export default function LoginView({
 
             <div className="w-12 h-0.5 bg-[#0D3440] mb-7" />
 
-            <h1 className="font-['Cormorant_Garamond',Hind_Siliguri,Georgia,serif] font-bold text-4xl sm:text-5xl xl:text-[3.5rem] leading-[1.08] tracking-tight text-slate-950 [text-wrap:balance]">
+            <h1 className="font-['Cormorant_Garamond',Hind_Siliguri,Georgia,serif] font-bold text-4xl sm:text-5xl xl:text-[3.5rem] leading-[1.08] tracking-tight text-slate-950 [text-wrap:balance] bg-[#d3f4f4]">
               {settings.school_name || t(lang, 'স্কুল ম্যানেজমেন্ট সফটওয়্যার', 'School Management Software')}
             </h1>
           </div>
@@ -293,7 +293,7 @@ export default function LoginView({
         </section>
 
         {/* Right Auth Column */}
-        <section className="p-8 sm:p-12 lg:p-14 bg-slate-50/70 flex flex-col justify-between">
+        <section className="p-8 sm:p-12 lg:p-14 bg-[#9bdce4] flex flex-col justify-between">
           <div>
             <h2 className="text-2xl sm:text-3xl font-bold text-slate-950 mb-1.5">
               {showSchoolSignup
