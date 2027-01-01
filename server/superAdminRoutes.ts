@@ -18,6 +18,11 @@ import {
   isSchoolSubscriptionActive,
   normalizeSchoolId,
 } from './db.ts';
+import {
+  getSupabaseDatabaseStatus,
+  isSupabaseBootstrapBlocked,
+  syncChangedTablesToSupabase,
+} from './supabasePostgres.ts';
 
 function safeStr(val: unknown, maxLen = 500): string {
   if (typeof val !== 'string') return '';
@@ -167,6 +172,10 @@ export function registerSuperAdminRoutes(
 
   app.get('/api/public/owner-contact', (_req, res) => {
     res.json(readOwnerContact());
+  });
+
+  app.get('/api/super-admin/database-status', requireAuth, requireRole('super_admin'), (_req, res) => {
+    res.json(getSupabaseDatabaseStatus());
   });
 
   app.put('/api/super-admin/owner-contact', requireAuth, requireRole('super_admin'), (req, res) => {
@@ -383,7 +392,7 @@ export function registerSuperAdminRoutes(
     '/api/super-admin/subscription-payments/:id/review',
     requireAuth,
     requireRole('super_admin'),
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const paymentId = Number(req.params.id);
       if (!Number.isInteger(paymentId) || paymentId <= 0) {
         res.status(400).json({ error: 'Invalid payment request ID.' });
@@ -479,6 +488,7 @@ export function registerSuperAdminRoutes(
           res.status(result.status).json({ error: result.error });
           return;
         }
+        await syncChangedTablesToSupabase();
         res.json(result);
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to process payment.' });
@@ -488,6 +498,14 @@ export function registerSuperAdminRoutes(
 
   app.get('/api/super-admin/status', (_req, res) => {
     const envPass = getEnvSuperAdminPasscode();
+    if (isSupabaseBootstrapBlocked()) {
+      res.json({
+        configured: true,
+        usesEnvPasscode: Boolean(envPass),
+        syncBlocked: true,
+      });
+      return;
+    }
     const row = db
       .prepare('SELECT id, username, email, display_name FROM super_admin_credentials WHERE id = 1')
       .get() as { id: number; username: string; email: string; display_name: string } | undefined;
@@ -497,10 +515,15 @@ export function registerSuperAdminRoutes(
     });
   });
 
-  app.post('/api/super-admin/bootstrap', (req, res) => {
+  app.post('/api/super-admin/bootstrap', async (req, res) => {
     const ip = getClientIp(req);
     if (!checkPublicRateLimit(`super_bootstrap:${ip}`, 10, 15 * 60 * 1000)) {
       res.status(429).json({ error: 'Too many setup attempts. Please wait a few minutes.' });
+      return;
+    }
+
+    if (isSupabaseBootstrapBlocked()) {
+      res.status(503).json({ error: 'Database is temporarily unavailable. Please try again shortly.' });
       return;
     }
 
@@ -535,6 +558,8 @@ export function registerSuperAdminRoutes(
       INSERT INTO super_admin_credentials (id, username, email, display_name, password_hash, created_at)
       VALUES (1, ?, ?, ?, ?, ?)
     `).run(username, email, displayName, hash, now);
+
+    await syncChangedTablesToSupabase();
 
     const user = {
       role: 'super_admin' as const,
@@ -718,7 +743,7 @@ export function registerSuperAdminRoutes(
     });
   });
 
-  app.post('/api/super-admin/schools', requireAuth, requireRole('super_admin'), (req, res) => {
+  app.post('/api/super-admin/schools', requireAuth, requireRole('super_admin'), async (req, res) => {
     const rawSchoolId = normalizeSchoolId(req.body?.school_id) || generateNextSchoolId();
     const schoolName = safeStr(req.body?.school_name, 160);
     const address = safeStr(req.body?.address, 250);
@@ -815,6 +840,7 @@ export function registerSuperAdminRoutes(
       });
       tx.immediate();
 
+      await syncChangedTablesToSupabase();
       const created = getSchoolById(rawSchoolId);
       res.status(201).json({
         school: created,
@@ -825,7 +851,7 @@ export function registerSuperAdminRoutes(
     }
   });
 
-  app.put('/api/super-admin/schools/:schoolId', requireAuth, requireRole('super_admin'), (req, res) => {
+  app.put('/api/super-admin/schools/:schoolId', requireAuth, requireRole('super_admin'), async (req, res) => {
     const schoolId = normalizeSchoolId(req.params.schoolId);
     const existing = getSchoolById(schoolId);
     if (!existing) {
@@ -915,10 +941,11 @@ export function registerSuperAdminRoutes(
       existing.school_id
     );
 
+    await syncChangedTablesToSupabase();
     res.json(getSchoolById(existing.school_id));
   });
 
-  app.patch('/api/super-admin/schools/:schoolId/status', requireAuth, requireRole('super_admin'), (req, res) => {
+  app.patch('/api/super-admin/schools/:schoolId/status', requireAuth, requireRole('super_admin'), async (req, res) => {
     const schoolId = normalizeSchoolId(req.params.schoolId);
     const existing = getSchoolById(schoolId);
     if (!existing) {
@@ -939,6 +966,7 @@ export function registerSuperAdminRoutes(
       'UPDATE schools SET subscription_status = ?, expiry_date = ?, updated_at = ? WHERE school_id = ?'
     ).run(nextStatus, expiryDate, new Date().toISOString(), existing.school_id);
 
+    await syncChangedTablesToSupabase();
     res.json(getSchoolById(existing.school_id));
   });
 
@@ -946,7 +974,7 @@ export function registerSuperAdminRoutes(
     '/api/super-admin/schools/:schoolId/extend',
     requireAuth,
     requireRole('super_admin'),
-    (req, res) => {
+    async (req, res) => {
       const schoolId = normalizeSchoolId(req.params.schoolId);
       const existing = getSchoolById(schoolId);
       if (!existing) {
@@ -1028,6 +1056,7 @@ export function registerSuperAdminRoutes(
          WHERE school_id = ?`
       ).run(nextStatus, nextPlan, nextExpiryDate, new Date().toISOString(), existing.school_id);
 
+      await syncChangedTablesToSupabase();
       res.json(getSchoolById(existing.school_id));
     }
   );
@@ -1036,7 +1065,7 @@ export function registerSuperAdminRoutes(
     '/api/super-admin/schools/:schoolId/reset-admin-password',
     requireAuth,
     requireRole('super_admin'),
-    (req, res) => {
+    async (req, res) => {
       const schoolId = normalizeSchoolId(req.params.schoolId);
       const existing = getSchoolById(schoolId);
       if (!existing) {
@@ -1082,6 +1111,7 @@ export function registerSuperAdminRoutes(
         `).run(existing.school_id, nextUsername || 'admin', nextEmail, 'School Admin', hash, now);
       }
 
+      await syncChangedTablesToSupabase();
       res.json({ success: true, school_id: existing.school_id });
     }
   );

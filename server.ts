@@ -39,6 +39,11 @@ import {
 } from './server/excelMaster.ts';
 import { registerSuperAdminRoutes } from './server/superAdminRoutes.ts';
 import {
+  flushSupabaseBeforeExit,
+  initSupabasePostgres,
+  scheduleSupabaseSync,
+} from './server/supabasePostgres.ts';
+import {
   DEFAULT_ADMIT_CARD_DESIGN,
   DEFAULT_ID_CARD_DESIGN,
   DEFAULT_MARKSHEET_DESIGN,
@@ -83,6 +88,24 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json({ limit: '15mb' }));
+
+// Schedule Supabase Postgres diff-sync after successful mutating API calls
+app.use((req, res, next) => {
+  if (
+    req.path.startsWith('/api/') &&
+    (req.method === 'POST' ||
+      req.method === 'PUT' ||
+      req.method === 'PATCH' ||
+      req.method === 'DELETE')
+  ) {
+    res.on('finish', () => {
+      if (res.statusCode < 400) {
+        scheduleSupabaseSync();
+      }
+    });
+  }
+  next();
+});
 
 function logAuditEntry(
   user: AuthenticatedRequest['authUser'] | undefined,
@@ -6944,12 +6967,37 @@ export class ErrorOverlay {}
     });
   }
 
+  await initSupabasePostgres();
+
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Multi-Tenant School Management Server running on http://localhost:${PORT}`);
   });
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
   server.requestTimeout = 0;
+
+  let shuttingDown = false;
+  const handleShutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}; flushing database before shutdown...`);
+    try {
+      await flushSupabaseBeforeExit();
+    } catch {
+      // ignore flush errors during shutdown
+    }
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => {
+    void handleShutdown('SIGTERM');
+  });
+  process.on('SIGINT', () => {
+    void handleShutdown('SIGINT');
+  });
 }
 
 startServer();
